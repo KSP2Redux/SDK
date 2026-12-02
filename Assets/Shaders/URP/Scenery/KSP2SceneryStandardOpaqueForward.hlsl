@@ -13,6 +13,7 @@
 
 #include "../Include/KSP2Lighting.hlsl"
 #include "../Include/KSP2Reentry.hlsl"
+#include "../Include/KSP2PartVisualState.hlsl"
 #if defined(KSP2_GBUFFER_PASS)
     #include "../Include/KSP2GBuffer.hlsl"
 #endif
@@ -52,6 +53,7 @@ struct KSP2StandardOpaqueAttributes
     float4 tangentOS  : TANGENT;
     float2 uv0        : TEXCOORD0;
     float2 uv1        : TEXCOORD1;
+    UNITY_VERTEX_INPUT_INSTANCE_ID
 };
 
 struct KSP2StandardOpaqueVaryings
@@ -62,11 +64,16 @@ struct KSP2StandardOpaqueVaryings
     float3 normalWS   : TEXCOORD2;
     float4 tangentWS  : TEXCOORD3; // w = bitangent sign
     float  fogFactor  : TEXCOORD4;
+    UNITY_VERTEX_INPUT_INSTANCE_ID
+    UNITY_VERTEX_OUTPUT_STEREO
 };
 
 KSP2StandardOpaqueVaryings KSP2StandardOpaque_ForwardVertex(KSP2StandardOpaqueAttributes input)
 {
-    KSP2StandardOpaqueVaryings output;
+    KSP2StandardOpaqueVaryings output = (KSP2StandardOpaqueVaryings)0;
+    UNITY_SETUP_INSTANCE_ID(input);
+    UNITY_TRANSFER_INSTANCE_ID(input, output);
+    UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(output);
     VertexPositionInputs positionInputs = GetVertexPositionInputs(input.positionOS.xyz);
     output.positionCS = positionInputs.positionCS;
     output.positionWS = positionInputs.positionWS;
@@ -103,19 +110,26 @@ KSP2Surface KSP2StandardOpaque_Surface(KSP2StandardOpaqueVaryings input, out flo
     // Two-layer paint over albedo, metallic map, paint-mask smoothness override.
     float4 paintMask = SAMPLE_TEXTURE2D(_PaintMaskGlossMap, sampler_PaintMaskGlossMap, paintUV);
     float4 albedoTex = SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, mainUV);
-    float paintAW = _PaintA.a * paintMask.r;
-    float paintBW = _PaintB.a * paintMask.g;
-    float3 albedoB = lerp(_Color.rgb * albedoTex.rgb, _PaintB.rgb * paintMask.b, paintBW);
-    float3 albedo = lerp(albedoB, _PaintA.rgb * paintMask.b, paintAW);
+    float4 paintA = _PaintA;
+    float4 paintB = _PaintB;
+    float4 emissionColor = _EmissionColor;
+    KSP2_ApplyPartVisualState(paintB, paintA, emissionColor);
+    float paintAW = paintA.a * paintMask.r;
+    float paintBW = paintB.a * paintMask.g;
+    float3 albedoB = lerp(_Color.rgb * albedoTex.rgb, paintB.rgb * paintMask.b, paintBW);
+    float3 albedo = lerp(albedoB, paintA.rgb * paintMask.b, paintAW);
     float paintMax = max(paintAW, paintBW);
 
     float4 metalGloss = SAMPLE_TEXTURE2D(_MetallicGlossMap, sampler_MetallicGlossMap, mainUV);
     float metallic = _Metallic * metalGloss.g * (1.0 - paintMax);
     float glossFromMap = _GlossMapScale * metalGloss.a;
-#if defined(_SMOOTHNESSOVERRIDE_ON)
-    float smoothBase = paintMask.a;
-#else
+    // Match URP's dynamic keyword declaration check and keep static callers working.
     float smoothBase = glossFromMap;
+#if defined(_SMOOTHNESSOVERRIDE_ON_KEYWORD_DECLARED) || defined(_SMOOTHNESSOVERRIDE_ON)
+    #if defined(_SMOOTHNESSOVERRIDE_ON_KEYWORD_DECLARED)
+    if (_SMOOTHNESSOVERRIDE_ON)
+    #endif
+        smoothBase = paintMask.a;
 #endif
     float smoothness = lerp(glossFromMap, smoothBase * _PaintGlossMapScale, paintMax);
 
@@ -125,10 +139,13 @@ KSP2Surface KSP2StandardOpaque_Surface(KSP2StandardOpaqueVaryings input, out flo
     float3 tangentView = float3(dot(tangent, viewDirWS), dot(bitangent, viewDirWS), dot(geomNormal, viewDirWS));
     float3 emission = KSP2_RimEmission(tangentView, baseNormal, _RimFalloff, _RimColor);
     float3 emissionSample = SAMPLE_TEXTURE2D(_EmissionMap, sampler_EmissionMap, mainUV).rgb;
-#if defined(USE_TIME_OF_DAY)
-    emissionSample *= 1.0 - saturate((_TimeOfDayKSC - _TimeOfDayDotMin) / max(_TimeOfDayDotMax - _TimeOfDayDotMin, 0.001));
+#if defined(USE_TIME_OF_DAY_KEYWORD_DECLARED) || defined(USE_TIME_OF_DAY)
+    #if defined(USE_TIME_OF_DAY_KEYWORD_DECLARED)
+    if (USE_TIME_OF_DAY)
+    #endif
+        emissionSample *= 1.0 - saturate((_TimeOfDayKSC - _TimeOfDayDotMin) / max(_TimeOfDayDotMax - _TimeOfDayDotMin, 0.001));
 #endif
-    emission += emissionSample * _EmissionColor.rgb;
+    emission += emissionSample * emissionColor.rgb;
 #if defined(_REENTRYEMISSION_ON)
     emission += KSP2_ReentryEmission(mainUV, geomNormal, input.positionWS, metallic);
 #endif
@@ -140,6 +157,8 @@ KSP2Surface KSP2StandardOpaque_Surface(KSP2StandardOpaqueVaryings input, out flo
 
 float4 KSP2StandardOpaque_ForwardFragment(KSP2StandardOpaqueVaryings input) : SV_Target
 {
+    UNITY_SETUP_INSTANCE_ID(input);
+    UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(input);
     float3 normalWS, viewDirWS;
     KSP2Surface surface = KSP2StandardOpaque_Surface(input, normalWS, viewDirWS);
     float3 color = KSP2_Shade(input.positionWS, input.positionCS, normalWS, viewDirWS, surface);
@@ -150,6 +169,8 @@ float4 KSP2StandardOpaque_ForwardFragment(KSP2StandardOpaqueVaryings input) : SV
 #if defined(KSP2_GBUFFER_PASS)
 GBufferFragOutput KSP2StandardOpaque_GBufferFragment(KSP2StandardOpaqueVaryings input)
 {
+    UNITY_SETUP_INSTANCE_ID(input);
+    UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(input);
     float3 normalWS, viewDirWS;
     KSP2Surface surface = KSP2StandardOpaque_Surface(input, normalWS, viewDirWS);
     return KSP2_GBufferOutput(surface, input.positionWS, input.positionCS, normalWS, viewDirWS);

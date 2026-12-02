@@ -30,6 +30,7 @@ struct KSP2DepthVaryings
     float2 uv         : TEXCOORD0;
     float3 normalWS   : TEXCOORD1;
     float4 color      : TEXCOORD2;
+    UNITY_VERTEX_INPUT_INSTANCE_ID
     UNITY_VERTEX_OUTPUT_STEREO
 };
 
@@ -50,6 +51,8 @@ KSP2DepthVaryings KSP2_ShadowVertex(KSP2DepthAttributes input)
 {
     KSP2DepthVaryings output = (KSP2DepthVaryings)0;
     UNITY_SETUP_INSTANCE_ID(input);
+    UNITY_TRANSFER_INSTANCE_ID(input, output);
+    UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(output);
     float3 positionWS = TransformObjectToWorld(input.positionOS.xyz);
     float3 normalWS = TransformObjectToWorldNormal(input.normalOS);
 #if defined(_CASTING_PUNCTUAL_LIGHT_SHADOW)
@@ -67,6 +70,7 @@ KSP2DepthVaryings KSP2_ShadowVertex(KSP2DepthAttributes input)
 
 half4 KSP2_ShadowFragment(KSP2DepthVaryings input) : SV_Target
 {
+    UNITY_SETUP_INSTANCE_ID(input);
     KSP2_DepthClip(input);
     return 0;
 }
@@ -75,6 +79,7 @@ KSP2DepthVaryings KSP2_DepthVertex(KSP2DepthAttributes input)
 {
     KSP2DepthVaryings output = (KSP2DepthVaryings)0;
     UNITY_SETUP_INSTANCE_ID(input);
+    UNITY_TRANSFER_INSTANCE_ID(input, output);
     UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(output);
     output.positionCS = TransformObjectToHClip(input.positionOS.xyz);
     output.uv = input.uv0;
@@ -85,12 +90,14 @@ KSP2DepthVaryings KSP2_DepthVertex(KSP2DepthAttributes input)
 
 half4 KSP2_DepthFragment(KSP2DepthVaryings input) : SV_Target
 {
+    UNITY_SETUP_INSTANCE_ID(input);
     KSP2_DepthClip(input);
     return input.positionCS.z;
 }
 
 half4 KSP2_DepthNormalsFragment(KSP2DepthVaryings input) : SV_Target
 {
+    UNITY_SETUP_INSTANCE_ID(input);
     KSP2_DepthClip(input);
     return half4(NormalizeNormalPerPixel(input.normalWS), 0.0);
 }
@@ -117,6 +124,7 @@ struct KSP2MotionVectorVaryings
     float4 previousPositionCSNoJitter : TEXCOORD1;
     float2 uv                         : TEXCOORD2;
     float4 color                      : TEXCOORD3;
+    UNITY_VERTEX_INPUT_INSTANCE_ID
     UNITY_VERTEX_OUTPUT_STEREO
 };
 
@@ -124,6 +132,7 @@ KSP2MotionVectorVaryings KSP2_MotionVectorVertex(KSP2MotionVectorAttributes inpu
 {
     KSP2MotionVectorVaryings output = (KSP2MotionVectorVaryings)0;
     UNITY_SETUP_INSTANCE_ID(input);
+    UNITY_TRANSFER_INSTANCE_ID(input, output);
     UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(output);
     float4 positionOS = float4(input.positionOS.xyz, 1.0);
     output.positionCS = TransformObjectToHClip(positionOS.xyz);
@@ -138,6 +147,7 @@ KSP2MotionVectorVaryings KSP2_MotionVectorVertex(KSP2MotionVectorAttributes inpu
 
 float4 KSP2_MotionVectorFragment(KSP2MotionVectorVaryings input) : SV_Target
 {
+    UNITY_SETUP_INSTANCE_ID(input);
 #if defined(KSP2_DEPTH_ALPHA_CLIP)
     clip(KSP2_DepthAlpha(input.uv, input.color));
 #endif
