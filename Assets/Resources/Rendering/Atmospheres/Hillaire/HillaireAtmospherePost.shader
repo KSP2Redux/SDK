@@ -8,6 +8,8 @@ Shader "Hidden/KSP/HillaireAtmospherePost"
     Properties
     {
         _Transition ("Transition", Float) = 0
+        [HideInInspector] _AtmosphereFroxelEnabled ("Atmosphere Froxels", Float) = 0
+        [HideInInspector] _HillaireSkyViewEnabled ("Sky View LUT", Float) = 0
         [HideInInspector] _SunIntensity ("Incident Sun Intensity", Float) = 1
     }
     SubShader
@@ -28,10 +30,16 @@ Shader "Hidden/KSP/HillaireAtmospherePost"
             #include "Packages/com.unity.render-pipelines.core/Runtime/Utilities/Blit.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareDepthTexture.hlsl"
             #include "HillaireAtmosphereCommon.hlsl"
+            #include "HillaireSkyView.hlsl"
+            #include "AtmosphereFroxelSampling.hlsl"
+
+            Texture2D<float4> _HillaireSkyViewLut;
 
             CBUFFER_START(UnityPerMaterial)
                 float _Transition;
                 float _SunIntensity;
+                float _AtmosphereFroxelEnabled;
+                float _HillaireSkyViewEnabled;
             CBUFFER_END
 
             float3 planet_center;
@@ -74,11 +82,32 @@ Shader "Hidden/KSP/HillaireAtmospherePost"
                 return farVS.xyz / farVS.w;
             }
 
+            bool HillaireSampleSky(float3 cameraKm, float3 direction, float3 sun, float tStart,
+                out float3 luminance, out float3 transmittance)
+            {
+                luminance = 0.0;
+                transmittance = 1.0;
+                float radius = length(cameraKm);
+                float mu = dot(direction, cameraKm) / radius;
+                float horizon = HillaireHorizonCosine(radius, _HillaireBottomRadius);
+                float top = radius > _HillaireTopRadius ? HillaireHorizonCosine(radius, _HillaireTopRadius) : 1.0;
+                // The horizon moves between updates. Keep the two boundaries and the Mie peak on the direct path.
+                if (radius <= _HillaireBottomRadius || mu - horizon <= 0.002 * (top - horizon) ||
+                    (radius > _HillaireTopRadius && top - mu <= 0.002 * (top - horizon)))
+                    return false;
+
+                float3 start = cameraKm + direction * tStart;
+                float startRadius = clamp(length(start), _HillaireBottomRadius, _HillaireTopRadius);
+                luminance = _HillaireSkyViewLut.SampleLevel(sampler_LinearClamp, HillaireSkyUV(direction, cameraKm, sun), 0.0).rgb;
+                transmittance = HillaireTransmittanceToTop(startRadius, dot(start, direction) / startRadius);
+                return true;
+            }
+
             float4 frag(Varyings input) : SV_Target
             {
                 // Fades the post atmosphere out as the body's scaled shell takes over, the way stock's does.
                 uint2 pixel = (uint2)input.positionCS.xy;
-                if (1.0 - _Transition < BAYER[(pixel.y & 3) * 4 + (pixel.x & 3)])
+                if (_Transition >= 1.0 || 1.0 - _Transition < BAYER[(pixel.y & 3) * 4 + (pixel.x & 3)])
                 {
                     discard;
                 }
@@ -98,16 +127,19 @@ Shader "Hidden/KSP/HillaireAtmospherePost"
                 float tStart = max(0.0, tAtmosphereNear);
                 float tEnd = tAtmosphereFar;
                 float tGround = HillaireRaySphereNearest(cameraKm, direction, _HillaireBottomRadius);
-                if (tGround > 0.0)
+                bool hitsGround = tGround > 0.0 && tGround < tAtmosphereFar;
+                if (hitsGround)
                 {
-                    tEnd = min(tEnd, tGround);
+                    tEnd = tGround;
                 }
 
                 float rawDepth;
-                if (TrySceneDepth(uv, rawDepth))
+                bool hasSceneDepth = TrySceneDepth(uv, rawDepth);
+                float sceneDistanceKm = tEnd;
+                if (hasSceneDepth)
                 {
                     // Eye depth along the far-plane ray scales its length by depth over the far plane.
-                    float sceneDistanceKm = LinearEyeDepth(rawDepth, _ZBufferParams) * length(rayVS) / -rayVS.z * 0.001;
+                    sceneDistanceKm = LinearEyeDepth(rawDepth, _ZBufferParams) * length(rayVS) / -rayVS.z * 0.001;
                     tEnd = min(tEnd, sceneDistanceKm);
                 }
 
@@ -118,13 +150,33 @@ Shader "Hidden/KSP/HillaireAtmospherePost"
 
                 float tMax = tEnd - tStart;
                 float3 transmittance;
-                float3 luminance = HillaireRayMarch(
-                    cameraKm + direction * tStart,
-                    direction,
-                    tMax,
-                    HillaireSampleCount(tMax),
-                    HillaireInterleavedGradientNoise(input.positionCS.xy),
-                    transmittance);
+                float3 luminance;
+                bool cached = false;
+                float3 sun = HillaireSafeSunDirection();
+                [branch]
+                if (dot(direction, sun) < 0.995)
+                {
+                    if (hasSceneDepth && _AtmosphereFroxelEnabled > 0.5)
+                    {
+                        float start, end;
+                        if (AtmosphereFroxelInterval(cameraKm, direction, _HillaireTopRadius, start, end))
+                        {
+                            bool froxelHitsGround = tGround > 0.0 && tGround < end;
+                            if (froxelHitsGround)
+                                end = tGround;
+                            cached = AtmosphereSampleFroxel(uv, sceneDistanceKm, start, end, froxelHitsGround, luminance, transmittance);
+                        }
+                    }
+                    else if (!hasSceneDepth && _HillaireSkyViewEnabled > 0.5 && !hitsGround)
+                    {
+                        cached = HillaireSampleSky(cameraKm, direction, sun, tStart, luminance, transmittance);
+                    }
+                }
+                if (!cached)
+                {
+                    luminance = HillaireRayMarch(cameraKm + direction * tStart, direction, tMax,
+                        HillaireSampleCount(tMax), HillaireInterleavedGradientNoise(input.positionCS.xy), transmittance);
+                }
 
                 // Stock's exposure, blended from its ground value to its top-of-atmosphere value by camera height.
                 float bottomSq = _HillaireBottomRadius * _HillaireBottomRadius;

@@ -201,6 +201,12 @@ struct CBLNormalSampleCtx
     float  normYBlend;
 };
 
+// Trim negligible contributions without stepping the blend at either sampling threshold.
+float CBL_PolarFaceBlend(float faceWeight)
+{
+    return saturate((faceWeight - 0.001) / 0.998);
+}
+
 CBLNormalLayer CBL_DecodeAndReorientNormal(float4 faceSample, float4 localSample, CBLNormalSampleCtx ctx, float4 fadeParams,
                                            CBLFrame frame, float3x3 pqsToWorld)
 {
@@ -226,20 +232,32 @@ CBLNormalLayer CBL_DecodeAndReorientNormal(float4 faceSample, float4 localSample
 CBLNormalLayer CBL_SampleLargeNormal(TEXTURE2D_PARAM(tex, samp), float4 uvParams, float4 fadeParams,
                                      CBLNormalSampleCtx ctx, CBLFrame frame, float3x3 pqsToWorld)
 {
-    float4 faceSample = SAMPLE_TEXTURE2D_GRAD(tex, samp, ctx.faceUV * uvParams.xy + uvParams.zw,
-                                              ctx.faceDdx * uvParams.xy, ctx.faceDdy * uvParams.xy);
-    float4 localSample = SAMPLE_TEXTURE2D_GRAD(tex, samp, ctx.localUV * uvParams.xy + uvParams.zw,
-                                               ctx.localDdx * uvParams.xy, ctx.localDdy * uvParams.xy);
+    float4 faceSample = 0.0;
+    float4 localSample = 0.0;
+    [branch]
+    if (ctx.normYBlend > 0.0)
+        faceSample = SAMPLE_TEXTURE2D_GRAD(tex, samp, ctx.faceUV * uvParams.xy + uvParams.zw,
+                                          ctx.faceDdx * uvParams.xy, ctx.faceDdy * uvParams.xy);
+    [branch]
+    if (ctx.normYBlend < 1.0)
+        localSample = SAMPLE_TEXTURE2D_GRAD(tex, samp, ctx.localUV * uvParams.xy + uvParams.zw,
+                                           ctx.localDdx * uvParams.xy, ctx.localDdy * uvParams.xy);
     return CBL_DecodeAndReorientNormal(faceSample, localSample, ctx, fadeParams, frame, pqsToWorld);
 }
 
 CBLNormalLayer CBL_SampleArrayNormal(TEXTURE2D_ARRAY_PARAM(tex, samp), float4 uvParams, float4 fadeParams, float arrayIndex,
                                      CBLNormalSampleCtx ctx, CBLFrame frame, float3x3 pqsToWorld)
 {
-    float4 faceSample = SAMPLE_TEXTURE2D_ARRAY_GRAD(tex, samp, ctx.faceUV * uvParams.xy + uvParams.zw, arrayIndex,
-                                                    ctx.faceDdx * uvParams.xy, ctx.faceDdy * uvParams.xy);
-    float4 localSample = SAMPLE_TEXTURE2D_ARRAY_GRAD(tex, samp, ctx.localUV * uvParams.xy + uvParams.zw, arrayIndex,
-                                                     ctx.localDdx * uvParams.xy, ctx.localDdy * uvParams.xy);
+    float4 faceSample = 0.0;
+    float4 localSample = 0.0;
+    [branch]
+    if (ctx.normYBlend > 0.0)
+        faceSample = SAMPLE_TEXTURE2D_ARRAY_GRAD(tex, samp, ctx.faceUV * uvParams.xy + uvParams.zw, arrayIndex,
+                                                ctx.faceDdx * uvParams.xy, ctx.faceDdy * uvParams.xy);
+    [branch]
+    if (ctx.normYBlend < 1.0)
+        localSample = SAMPLE_TEXTURE2D_ARRAY_GRAD(tex, samp, ctx.localUV * uvParams.xy + uvParams.zw, arrayIndex,
+                                                 ctx.localDdx * uvParams.xy, ctx.localDdy * uvParams.xy);
     return CBL_DecodeAndReorientNormal(faceSample, localSample, ctx, fadeParams, frame, pqsToWorld);
 }
 

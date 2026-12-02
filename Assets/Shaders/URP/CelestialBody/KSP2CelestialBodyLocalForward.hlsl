@@ -108,13 +108,12 @@ float3 CBL_BlendDecalAlbedo(uint slot, bool checkActive, float3 localPos, float3
     return lerp(albedo, decalColor.rgb * decal.TintColor.rgb, decalFade * decal.AlbedoOpacity * alpha);
 }
 
-CBLGBuffer CBL_BasePass(CBLForwardVaryings i, float2 prepassUV, float cameraDist, float3 localPos, float4 biomeMask,
+CBLGBuffer CBL_BasePass(CBLForwardVaryings i, float3 prepassNormal, float cameraDist, float3 localPos, float4 biomeMask,
                         float ambientEclipse)
 {
     float2 uv = i.uv.xy;
     uint flags = i.triangleInfo.x;
 
-    float3 normalSample = SAMPLE_TEXTURE2D_LOD(_LocalSpacePrepassTex4, sampler_LinearClamp, prepassUV, 0).xyz;
     float4 albedoSample = SAMPLE_TEXTURE2D(_AlbedoScaledTex, sampler_LinearRepeat, uv);
     float4 packedSample = SAMPLE_TEXTURE2D(_PackedScaledTex, sampler_LinearRepeat, uv);
     float4 emissionSample = SAMPLE_TEXTURE2D(_EmissionScaledTex, sampler_LinearRepeat, uv);
@@ -123,11 +122,12 @@ CBLGBuffer CBL_BasePass(CBLForwardVaryings i, float2 prepassUV, float cameraDist
     // pixel footprint to keep distant highlights from aliasing.
     uint packedWidth, packedHeight, packedMipCount;
     _PackedScaledTex.GetDimensions(0, packedWidth, packedHeight, packedMipCount);
+    float packedFade = CBL_RampFade(cameraDist, _PackedScaledFadeParams);
     float scaledSmoothness = packedSample.w;
     float2 uvDx = ddx(uv);
     float2 uvDy = ddy(uv);
     [branch]
-    if (packedMipCount <= 1)
+    if (packedMipCount <= 1 && packedFade > 0.0)
     {
         scaledSmoothness = 0.0;
         [unroll]
@@ -144,7 +144,6 @@ CBLGBuffer CBL_BasePass(CBLForwardVaryings i, float2 prepassUV, float cameraDist
     }
 
     float albedoFade = CBL_RampFade(cameraDist, _AlbedoScaledFadeParams);
-    float packedFade = CBL_RampFade(cameraDist, _PackedScaledFadeParams);
     float emissionFade = CBL_RampFade(cameraDist, _EmissionScaledFadeParams);
 
     float2 resampleOp = CBL_ResampleOpacity(min(cameraDist * 2e-5, 1.0), _DistanceResampleFadeRangesNeg, _DistanceResampleFadeRangesPos,
@@ -157,7 +156,7 @@ CBLGBuffer CBL_BasePass(CBLForwardVaryings i, float2 prepassUV, float cameraDist
 
     // Prepass normal, shortened toward the geometry at range (direction unchanged).
     float normalFade = normalResample * (1.0 - CBL_RampFade(cameraDist, _NormalScaledFadeParams));
-    float3 worldNormal = normalSample - 0.5 * normalFade * normalSample;
+    float3 worldNormal = prepassNormal - 0.5 * normalFade * prepassNormal;
 
     // Packed map: R metallic, G occlusion, B emission, A smoothness.
     float packedResample = normalResample * (1.0 - packedFade);
@@ -263,9 +262,18 @@ CBLBiomeMaterial CBL_BiomeMaterial(uint channel, float4 subzoneMask)
 // albedo * tint * contrast + (brightness * contrast + 0.21763764 * (1 - contrast)), then saturated about its luminance,
 // with the tint and brightness blended by the subzone mask in subzone mode. PqsRender folds the contrast and the subzone
 // weights into the _CBLLayerGrade arrays, so the layer blends four packed tints and adds one offset.
-float3 CBL_LayerGrade(CBLBiomeMaterial mat, uint layer, float4 subzoneMask, float3 albedo, out float tintAlpha)
+float3 CBL_LayerGrade(CBLBiomeMaterial mat, uint layer, float4 subzoneMask, float3 albedo, bool useColor, out float tintAlpha)
 {
     uint i = mat.channel * 4u + layer;
+#if defined(SUB_ZONES_ENABLED)
+    tintAlpha = 1.0;
+#else
+    tintAlpha = _CBLTint[i].w;
+#endif
+    [branch]
+    if (!useColor)
+        return 0.0;
+
     float4 grade = _CBLLayerGrade[i];
 #if defined(SUB_ZONES_ENABLED)
     // Subzone mode drops the tint alpha factor on the height alpha.
@@ -273,10 +281,8 @@ float3 CBL_LayerGrade(CBLBiomeMaterial mat, uint layer, float4 subzoneMask, floa
                 + subzoneMask.y * _CBLLayerGradeSubzoneTint[i * 4u + 1u]
                 + subzoneMask.z * _CBLLayerGradeSubzoneTint[i * 4u + 2u]
                 + subzoneMask.w * _CBLLayerGradeSubzoneTint[i * 4u + 3u];
-    tintAlpha = 1.0;
 #else
     float4 tint = _CBLLayerGradeTint[i];
-    tintAlpha = _CBLTint[i].w;
 #endif
     float3 graded = albedo * tint.rgb + (tint.w + grade.x);
     float lum = dot(graded, float3(0.2126729, 0.7151522, 0.072175));
@@ -394,7 +400,10 @@ CBLLayerSurface CBL_LayerSurfaceSingleAxis(CBLBiomeMaterial mat, uint layer, CBL
 
     float wy = px.triWeight.y;
     CBLLayerSurface r;
-    r.normal = CBL_ReorientSingleAxis(packed, px) * surface.x;
+    r.normal = 0.0;
+    [branch]
+    if (px.normalFade > 0.0)
+        r.normal = CBL_ReorientSingleAxis(packed, px) * surface.x;
 #if defined(PQS_NO_METAL)
     r.metallic = 0.0;
 #else
@@ -437,7 +446,7 @@ CBLLayerSurface CBL_LayerSurfaceThreeAxis(CBLBiomeMaterial mat, uint layer, CBLB
     float2 metSO, glossSO;
     CBL_LayerStrengths(mat.metallicStrength[layer], mat.glossStrength[layer], metSO, glossSO);
     // A zero metallic scale multiplies the metal texels away, so the layer skips their fetches.
-    bool sampleMetal = metSO.x != 0.0;
+    bool sampleMetal = px.packedFade > 0.0 && metSO.x != 0.0;
 
     float nrmX = 0, nrmZ = 0, met = 0;
     float2 wy[3];
@@ -467,9 +476,11 @@ CBLLayerSurface CBL_LayerSurfaceThreeAxis(CBLBiomeMaterial mat, uint layer, CBLB
     }
 
     CBLLayerSurface r;
-    float3 reoriented = CBL_ReorientThreeAxis(wy[0], wy[1], wy[2], px.triN, px.triWeight, px.triSign, px.triNzPositive);
     float4 surface = _CBLLayerSurface[mat.channel * 4u + layer];
-    r.normal = reoriented * surface.x;
+    r.normal = 0.0;
+    [branch]
+    if (px.normalFade > 0.0)
+        r.normal = CBL_ReorientThreeAxis(wy[0], wy[1], wy[2], px.triN, px.triWeight, px.triSign, px.triNzPositive) * surface.x;
 #if defined(PQS_NO_METAL)
     r.metallic = 0.0;
 #else
@@ -482,18 +493,22 @@ CBLLayerSurface CBL_LayerSurfaceThreeAxis(CBLBiomeMaterial mat, uint layer, CBLB
 }
 
 // A single-axis layer's normal and metal texels, fetched with its albedo from the same tile hash and UV.
-void CBL_SampleSingleAxisSurface(CBLBiomeMaterial mat, uint layer, CBLTileHash hash, float2 uvDdx, float2 uvDdy,
-                                 out float4 packed, out float metal)
+void CBL_SampleSingleAxisSurface(CBLBiomeMaterial mat, uint layer, CBLBiomePixel px, CBLTileHash hash,
+                                 float2 uvDdx, float2 uvDdy, out float4 packed, out float metal)
 {
     float index = mat.biome[layer];
-    packed = CBL_SampleDetail(TEXTURE2D_ARRAY_ARGS(_SmallNormalArray, sampler_LinearRepeat), hash, index, uvDdx, uvDdy);
+    // The normal map also stores gloss and AO, so either fade can require the fetch.
+    packed = 0.0;
+    [branch]
+    if (px.normalFade > 0.0 || px.packedFade > 0.0)
+        packed = CBL_SampleDetail(TEXTURE2D_ARRAY_ARGS(_SmallNormalArray, sampler_LinearRepeat), hash, index, uvDdx, uvDdy);
     metal = 0.0;
 #if !defined(PQS_NO_METAL)
     // A zero metallic scale multiplies the metal texel away, so the layer skips its fetch.
     float2 metSO, glossSO;
     CBL_LayerStrengths(mat.metallicStrength[layer], mat.glossStrength[layer], metSO, glossSO);
     [branch]
-    if (metSO.x != 0.0)
+    if (px.packedFade > 0.0 && metSO.x != 0.0)
         metal = CBL_SampleDetail(TEXTURE2D_ARRAY_ARGS(_SmallMetalArray, sampler_LinearRepeat), hash, index, uvDdx, uvDdy).x;
 #endif
 }
@@ -526,12 +541,12 @@ float4 CBL_LayerAlbedo(CBLBiomeMaterial mat, uint layer, bool threeAxis, CBLBiom
             if (p == 1u)
                 yHash = hash;
             if (!threeAxis)
-                CBL_SampleSingleAxisSurface(mat, layer, hash, uvDdx, uvDdy, yNormal, yMetal);
+                CBL_SampleSingleAxisSurface(mat, layer, px, hash, uvDdx, uvDdy, yNormal, yMetal);
         }
     }
 
     float tintAlpha;
-    float3 graded = CBL_LayerGrade(mat, layer, px.subzoneMask, albRGB, tintAlpha);
+    float3 graded = CBL_LayerGrade(mat, layer, px.subzoneMask, albRGB, px.albedoFade > 0.0, tintAlpha);
     return float4(graded, albA * tintAlpha);
 }
 
@@ -542,11 +557,11 @@ float4 CBL_LayerAlbedoSharedHash(CBLBiomeMaterial mat, uint layer, CBLBiomePixel
 {
     float2 uv, uvDdx, uvDdy;
     CBL_PlaneUV(px, 1u, layerScale, mat.uvOffset[layer], uv, uvDdx, uvDdy);
-    CBL_SampleSingleAxisSurface(mat, layer, hash, uvDdx, uvDdy, yNormal, yMetal);
+    CBL_SampleSingleAxisSurface(mat, layer, px, hash, uvDdx, uvDdy, yNormal, yMetal);
     float4 alb = px.triWeight.y * CBL_SampleDetail(TEXTURE2D_ARRAY_ARGS(_SmallAlbedoArray, sampler_LinearRepeat), hash,
                                                    mat.biome[layer], uvDdx, uvDdy);
     float tintAlpha;
-    float3 graded = CBL_LayerGrade(mat, layer, px.subzoneMask, alb.xyz, tintAlpha);
+    float3 graded = CBL_LayerGrade(mat, layer, px.subzoneMask, alb.xyz, px.albedoFade > 0.0, tintAlpha);
     return float4(graded, alb.w * tintAlpha);
 }
 
@@ -640,7 +655,7 @@ void CBL_AccumulateCascade(CBLBiomeMaterial mat, bool threeAxis, bool active[4],
     for (uint s = 0u; s < 4u; s++)
     {
         [branch]
-        if (active[s])
+        if (active[s] && (px.normalFade > 0.0 || px.packedFade > 0.0) && w[s] > 0.0)
         {
             CBLLayerSurface r;
             if (threeAxis)
@@ -698,8 +713,13 @@ void CBL_AccumulateBiome(uint channel, bool threeAxis, float4 layerWeight, float
     float3 blendedNormal = projRatio * mul((float3x3)TriplanarToWorld, normal);
 
     // Shortest-arc rotation from the geometric normal to the blended layer normal, applied to the prepass normal.
-    float3 rotated = CBL_RotateByHalfArcQuat(px.geomNormalWS, blendedNormal, px.prepassNormal);
-    float3 finalNormal = lerp(px.prepassNormal, rotated, px.normalFade);
+    float3 finalNormal = px.prepassNormal;
+    [branch]
+    if (px.normalFade > 0.0)
+    {
+        float3 rotated = CBL_RotateByHalfArcQuat(px.geomNormalWS, blendedNormal, px.prepassNormal);
+        finalNormal = lerp(px.prepassNormal, rotated, px.normalFade);
+    }
 
     float finalSmoothness = projRatio * gloss * px.packedFade;
     float finalOcclusion = projRatio * ao * px.packedFade;
@@ -736,32 +756,33 @@ void CBL_BiomePass(uint passIndex, bool threeAxis, uint triangleFlags, float3 sc
     [branch]
     if ((biomeBits & (1u << channel)) != 0u && (flags & CBL_DebugTriplanarBucketing() & bucketBit) != 0u)
     {
+        float projRatio = biomeMask[channel] / projSum;
+        [branch]
+        if (projRatio == 0.0)
+            return;
+
+        // The prepass normal still participates in each biome's ordered normal blend, even with no detail.
+        [branch]
+        if (max(px.albedoFade, max(px.normalFade, px.packedFade)) == 0.0)
+        {
+            float alpha = saturate(projRatio);
+            gb.normalEncoded = saturate(saturate(px.prepassNormal * 0.5 + 0.5) * alpha + gb.normalEncoded * (1.0 - alpha));
+            return;
+        }
+
         // Keyed to the pass, so each pass fetches its own weights in its branch rather than all four before the loop.
         float3 passScreenPos = CBL_OPAQUE(screenPos, passIndex);
         float2 passPrepassUV = passScreenPos.xy / passScreenPos.z;
         float4 layerWeight;
-        float projRatio;
         [branch]
         if (channel == 0u)
-        {
             layerWeight = SAMPLE_TEXTURE2D_LOD(_LocalSpacePrepassTex0, sampler_LinearClamp, passPrepassUV, 0);
-            projRatio = biomeMask.x / projSum;
-        }
         else if (channel == 1u)
-        {
             layerWeight = SAMPLE_TEXTURE2D_LOD(_LocalSpacePrepassTex1, sampler_LinearClamp, passPrepassUV, 0);
-            projRatio = biomeMask.y / projSum;
-        }
         else if (channel == 2u)
-        {
             layerWeight = SAMPLE_TEXTURE2D_LOD(_LocalSpacePrepassTex2, sampler_LinearClamp, passPrepassUV, 0);
-            projRatio = biomeMask.z / projSum;
-        }
         else
-        {
             layerWeight = SAMPLE_TEXTURE2D_LOD(_LocalSpacePrepassTex3, sampler_LinearClamp, passPrepassUV, 0);
-            projRatio = biomeMask.w / projSum;
-        }
         CBL_AccumulateBiome(channel, threeAxis, layerWeight, projRatio, px, gb);
     }
 }
@@ -798,8 +819,9 @@ KSP2Surface CBL_Surface(CBLForwardVaryings i, out float3 normalWS, out float3 vi
     float3 localPos = mul(_PQSToLocal, float4(positionWS, 1.0)).xyz;
     uint flags = i.triangleInfo.x;
 
+    float3 prepassNormal = SAMPLE_TEXTURE2D_LOD(_LocalSpacePrepassTex4, sampler_LinearClamp, prepassUV, 0).xyz;
     ambientEclipse = CBL_AmbientEclipse(i);
-    CBLGBuffer gb = CBL_BasePass(i, prepassUV, cameraDist, localPos, biomeMask, ambientEclipse);
+    CBLGBuffer gb = CBL_BasePass(i, prepassNormal, cameraDist, localPos, biomeMask, ambientEclipse);
 
     // Per-pixel biome inputs. The triplanar position comes from the world position through one combined matrix, as
     // stock's compiled shader took it. Through the PQS-space position first, every pixel was rounded at the body's
@@ -840,7 +862,11 @@ KSP2Surface CBL_Surface(CBLForwardVaryings i, out float3 normalWS, out float3 vi
     px.albedoFade = resampleAlbedoOp * (1.0 - CBL_RampFade(cameraDist, _AlbedoScaledFadeParams));
     px.normalFade = normalResampleOp * (1.0 - CBL_RampFade(cameraDist, _NormalScaledFadeParams));
     px.packedFade = normalResampleOp * (1.0 - CBL_RampFade(cameraDist, _PackedScaledFadeParams));
-    px.prepassNormal = SAMPLE_TEXTURE2D_LOD(_LocalSpacePrepassTex4, sampler_LinearClamp, prepassUV, 0).xyz;
+    // Albedo alpha still drives the layer blend when the colour is faded but normal or packed survive.
+    px.albedoFade = 0.001 < px.albedoFade ? px.albedoFade : 0.0;
+    px.normalFade = 0.001 < px.normalFade ? px.normalFade : 0.0;
+    px.packedFade = 0.001 < px.packedFade ? px.packedFade : 0.0;
+    px.prepassNormal = prepassNormal;
     px.geomNormalWS = i.normalWS;
 #if defined(SUB_ZONES_ENABLED)
     px.subzoneMask = SAMPLE_TEXTURE2D(_SubzoneMaskTex, sampler_LinearRepeat, i.uv.xy);

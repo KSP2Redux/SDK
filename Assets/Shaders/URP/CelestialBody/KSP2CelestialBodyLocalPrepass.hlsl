@@ -80,15 +80,25 @@ struct CBLHeightAccum
 struct CBLHeightSampleCtx
 {
     float2 faceUV;
+    float2 faceDdx;
+    float2 faceDdy;
     float2 localUV;
+    float2 localDdx;
+    float2 localDdy;
     float  hmNormYBlend;
 };
 
 float4 CBL_SampleAndBlendHeight(TEXTURE2D_PARAM(tex, samp), float uvScale, CBLHeightSampleCtx ctx)
 {
-    float4 f = SAMPLE_TEXTURE2D(tex, samp, ctx.faceUV * uvScale);
-    float4 l = SAMPLE_TEXTURE2D(tex, samp, ctx.localUV * uvScale);
-    return lerp(l, f, ctx.hmNormYBlend);
+    float4 face = 0.0;
+    float4 local = 0.0;
+    [branch]
+    if (ctx.hmNormYBlend > 0.0)
+        face = SAMPLE_TEXTURE2D_GRAD(tex, samp, ctx.faceUV * uvScale, ctx.faceDdx * uvScale, ctx.faceDdy * uvScale);
+    [branch]
+    if (ctx.hmNormYBlend < 1.0)
+        local = SAMPLE_TEXTURE2D_GRAD(tex, samp, ctx.localUV * uvScale, ctx.localDdx * uvScale, ctx.localDdy * uvScale);
+    return lerp(local, face, ctx.hmNormYBlend);
 }
 
 // One decal applied to the prepass: moves the gradient diffs toward the decal's gradient and bends
@@ -300,7 +310,7 @@ CBLPrepassOutput CBL_PrepassFragment(CBLPrepassVaryings i)
     normCtx.localDdy = ddy_coarse(normLocalHalf);
     normCtx.normLocalPos = normLocalPos;
     normCtx.triSignYNorm = sign(normLocalPos.y);
-    normCtx.normYBlend = 1.0 - absY * absY * absY;
+    normCtx.normYBlend = CBL_PolarFaceBlend(1.0 - absY * absY * absY);
 
     // Scaled-space normal, faded from the geometric normal by distance.
     float3 ts = CBL_DecodeDxt5nm(SAMPLE_TEXTURE2D(_NormalScaledTex, sampler_LinearRepeat, uv));
@@ -371,13 +381,18 @@ CBLPrepassOutput CBL_PrepassFragment(CBLPrepassVaryings i)
     CBLHeightSampleCtx hmCtx;
     hmCtx.faceUV = float2(2.0 * uv.x, uv.y);
     hmCtx.localUV = normLocalPos.xz * 0.5;
+    // Take derivatives before entering either the biome branch or the polar blend branch.
+    hmCtx.faceDdx = ddx(hmCtx.faceUV);
+    hmCtx.faceDdy = ddy(hmCtx.faceUV);
+    hmCtx.localDdx = ddx(hmCtx.localUV);
+    hmCtx.localDdy = ddy(hmCtx.localUV);
     float absY2 = absY * absY;
-    hmCtx.hmNormYBlend = 1.0 - absY * absY2 * absY2;
+    hmCtx.hmNormYBlend = CBL_PolarFaceBlend(1.0 - absY * absY2 * absY2);
 
     CBLHeightAccum hm = (CBLHeightAccum)0;
 #if defined(SUB_ZONES_ENABLED)
     #define CBL_ACCUM_HEIGHT(C, idx) \
-        [flatten] if (0.001 < hmBiomeWeight.idx) \
+        [branch] if (0.001 < hmBiomeWeight.idx) \
         { \
             hm.large += hmBiomeWeight.idx * largeSzFilter.idx * CBL_SampleAndBlendHeight(TEXTURE2D_ARGS(_LargeGradience##C, sampler_LinearRepeat), _LargeHeightMapUVScales.idx, hmCtx); \
             hm.med += hmBiomeWeight.idx * midSzFilter.idx * CBL_SampleAndBlendHeight(TEXTURE2D_ARGS(_MidGradience##C, sampler_LinearRepeat), _MediumHeightMapUVScales.idx, hmCtx); \
@@ -386,7 +401,7 @@ CBLPrepassOutput CBL_PrepassFragment(CBLPrepassVaryings i)
         }
 #else
     #define CBL_ACCUM_HEIGHT(C, idx) \
-        [flatten] if (0.001 < hmBiomeWeight.idx) \
+        [branch] if (0.001 < hmBiomeWeight.idx) \
         { \
             hm.large += hmBiomeWeight.idx * CBL_SampleAndBlendHeight(TEXTURE2D_ARGS(_LargeGradience##C, sampler_LinearRepeat), _LargeHeightMapUVScales.idx, hmCtx); \
             hm.med += hmBiomeWeight.idx * CBL_SampleAndBlendHeight(TEXTURE2D_ARGS(_MidGradience##C, sampler_LinearRepeat), _MediumHeightMapUVScales.idx, hmCtx); \
