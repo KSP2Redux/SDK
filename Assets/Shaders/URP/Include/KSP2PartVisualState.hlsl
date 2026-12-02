@@ -6,6 +6,8 @@
 #define KSP2_PART_HANDLE_TAG  0xB29D0000u
 #define KSP2_PART_PAINT       1u
 #define KSP2_PART_EMISSION    2u
+// pad0 holds the reentry glow intensity as float bits while this is set.
+#define KSP2_PART_GLOW        4u
 
 struct PartVisualState
 {
@@ -38,6 +40,25 @@ void KSP2_ApplyPartVisualState(inout float4 paintB, inout float4 paintA, inout f
     }
     if ((state.flags & KSP2_PART_EMISSION) != 0u)
         emissionColor = state.emissionColor;
+}
+
+// True when this renderer's reentry glow comes from its record and the per-vessel glow globals rather than from
+// the material property block.
+bool KSP2_TryGetPartGlow(out float intensity)
+{
+    intensity = 0.0;
+    uint handle = unity_RendererUserValue;
+    uint slot = handle & ~KSP2_PART_HANDLE_MASK;
+    UNITY_BRANCH
+    if ((handle & KSP2_PART_HANDLE_MASK) != KSP2_PART_HANDLE_TAG || slot == 0u || slot >= _Ksp2PartVisualStateCount)
+        return false;
+
+    PartVisualState state = _Ksp2PartVisualStates[slot];
+    if ((state.flags & KSP2_PART_GLOW) == 0u)
+        return false;
+
+    intensity = asfloat(state.pad0);
+    return true;
 }
 
 #endif

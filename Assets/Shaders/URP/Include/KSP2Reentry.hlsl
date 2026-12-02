@@ -1,9 +1,19 @@
 // KSP2Reentry.hlsl
 //
 // Reentry heating glow on part surfaces (_REENTRYEMISSION_ON), ported from the decompiled
-// KSP2 scenery shaders. ReentryMesh feeds these through a MaterialPropertyBlock, so the
-// including shader declares them in its UnityPerMaterial block (the property block values
-// override the material values):
+// KSP2 scenery shaders. ReentryMesh feeds the glow one of two ways.
+//
+// A renderer with a PartVisualRegistry slot whose record has the glow flag set reads its
+// intensity from that record, and the rest of the glow from per-vessel globals, so it needs
+// no property block and stays SRP batched and on the GPU resident drawer:
+//   float4 _Ksp2GlowColor;          // glow tint
+//   float4 _Ksp2GlowHeadingWs;      // world-space velocity direction, negated
+//   float4 _Ksp2GlowParams;         // x emissive multiplier, y noise scale, z noise jitter, w heat bias
+//   float4 _Ksp2GlowMetallicMinMax; // .xy heat band for dielectric / metallic surfaces
+//   _Ksp2GlowOcclusionMap and _Ksp2GlowOcclusionData, the glowing vessel's occlusion bindings
+//
+// Every other renderer gets a MaterialPropertyBlock, so the including shader declares these
+// in its UnityPerMaterial block (the property block values override the material values):
 //   float  _ReentryIntensity;         // heat intensity
 //   float  _ReentryEmissivePow;       // emissive multiplier
 //   float  _ReentryNoiseScale;        // noise scale
@@ -30,6 +40,16 @@ struct KSP2ReentryOcclusionData
     float occlusionMapSize;
 };
 StructuredBuffer<KSP2ReentryOcclusionData> _OcclusionData;
+
+#include "Packages/ksp2redux.sdk/Assets/Shaders/URP/Include/KSP2PartVisualState.hlsl"
+
+// Set by ReentryMesh once per frame for the vessel whose parts read their glow from PartVisualRegistry.
+float4 _Ksp2GlowColor;
+float4 _Ksp2GlowHeadingWs;
+float4 _Ksp2GlowParams;
+float4 _Ksp2GlowMetallicMinMax;
+TEXTURE2D(_Ksp2GlowOcclusionMap);
+StructuredBuffer<KSP2ReentryOcclusionData> _Ksp2GlowOcclusionData;
 
 float3 KSP2_snoise_mod289(float3 x) { return x - floor(x * (1.0 / 289.0)) * 289.0; }
 float4 KSP2_snoise_mod289(float4 x) { return x - floor(x * (1.0 / 289.0)) * 289.0; }
@@ -82,8 +102,9 @@ float KSP2_SimplexNoise(float3 v)
     return 42.0 * dot(m * m, float4(dot(p0, x0), dot(p1, x1), dot(p2, x2), dot(p3, x3)));
 }
 
-// Additive reentry glow. vtxNormal is the geometric world normal, uv the main texture UV.
-float3 KSP2_ReentryEmission(float2 uv, float3 vtxNormal, float3 positionWS, float metallic)
+// Fraction of the 8 occlusion map taps that see positionWS, for one vessel's occlusion bindings. The maps have
+// no mips, so sampling level 0 matches the implicit sample and is allowed inside the dynamic branch below.
+float KSP2_ReentryVisibility(TEXTURE2D_PARAM(occlusionMap, occlusionSampler), KSP2ReentryOcclusionData occlusion, float3 positionWS)
 {
     const float2 poisson[8] =
     {
@@ -93,11 +114,6 @@ float3 KSP2_ReentryEmission(float2 uv, float3 vtxNormal, float3 positionWS, floa
         float2( 0.00270170, -0.00219685), float2(-0.00269148, -0.00114020),
     };
 
-    float noiseOffset = KSP2_SimplexNoise(float3(uv, _SinTime.w) * _ReentryNoiseScale) * 0.5 + 0.5;
-    float heat = saturate(noiseOffset * _ReentryNoiseIntensity + dot(-_ReentryHeadingWs.xyz, vtxNormal) * 0.5 + _PartGlowNormalEdgeOffset);
-    float intensity = lerp(_MetallicMinMax.x, _MetallicMinMax.y, metallic) * _ReentryIntensity * heat;
-
-    KSP2ReentryOcclusionData occlusion = _OcclusionData[0];
     float4 clip = occlusion.depthVPColumns[0] * positionWS.x + occlusion.depthVPColumns[1] * positionWS.y
         + occlusion.depthVPColumns[2] * positionWS.z + occlusion.depthVPColumns[3];
     float2 occUV = float2(clip.x, -clip.y) / clip.w * 0.5 + 0.5;
@@ -108,10 +124,38 @@ float3 KSP2_ReentryEmission(float2 uv, float3 vtxNormal, float3 positionWS, floa
     float visibility = 1.0;
     [unroll] for (int t = 0; t < 8; t++)
     {
-        visibility -= (SAMPLE_TEXTURE2D(_ReentryOcclusionMap, sampler_ReentryOcclusionMap, occUV + poisson[t]).x < depthRef) ? 0.125 : 0.0;
+        visibility -= (SAMPLE_TEXTURE2D_LOD(occlusionMap, occlusionSampler, occUV + poisson[t], 0).x < depthRef) ? 0.125 : 0.0;
     }
 
-    return (intensity * visibility) * _ReentryEmissivePow * _ReentryColor.rgb;
+    return visibility;
+}
+
+// Additive reentry glow. vtxNormal is the geometric world normal, uv the main texture UV.
+float3 KSP2_ReentryEmission(float2 uv, float3 vtxNormal, float3 positionWS, float metallic)
+{
+    float partIntensity;
+    bool usesPartGlow = KSP2_TryGetPartGlow(partIntensity);
+    float glowIntensity = usesPartGlow ? partIntensity : _ReentryIntensity;
+    float emissivePow = usesPartGlow ? _Ksp2GlowParams.x : _ReentryEmissivePow;
+    float noiseScale = usesPartGlow ? _Ksp2GlowParams.y : _ReentryNoiseScale;
+    float noiseIntensity = usesPartGlow ? _Ksp2GlowParams.z : _ReentryNoiseIntensity;
+    float normalEdgeOffset = usesPartGlow ? _Ksp2GlowParams.w : _PartGlowNormalEdgeOffset;
+    float2 metallicMinMax = usesPartGlow ? _Ksp2GlowMetallicMinMax.xy : _MetallicMinMax.xy;
+    float3 headingWs = usesPartGlow ? _Ksp2GlowHeadingWs.xyz : _ReentryHeadingWs.xyz;
+    float3 glowColor = usesPartGlow ? _Ksp2GlowColor.rgb : _ReentryColor.rgb;
+
+    float noiseOffset = KSP2_SimplexNoise(float3(uv, _SinTime.w) * noiseScale) * 0.5 + 0.5;
+    float heat = saturate(noiseOffset * noiseIntensity + dot(-headingWs, vtxNormal) * 0.5 + normalEdgeOffset);
+    float intensity = lerp(metallicMinMax.x, metallicMinMax.y, metallic) * glowIntensity * heat;
+
+    float visibility;
+    UNITY_BRANCH
+    if (usesPartGlow)
+        visibility = KSP2_ReentryVisibility(TEXTURE2D_ARGS(_Ksp2GlowOcclusionMap, sampler_ReentryOcclusionMap), _Ksp2GlowOcclusionData[0], positionWS);
+    else
+        visibility = KSP2_ReentryVisibility(TEXTURE2D_ARGS(_ReentryOcclusionMap, sampler_ReentryOcclusionMap), _OcclusionData[0], positionWS);
+
+    return (intensity * visibility) * emissivePow * glowColor;
 }
 
 #endif // KSP2_URP_REENTRY_INCLUDED
