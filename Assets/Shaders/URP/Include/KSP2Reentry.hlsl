@@ -144,9 +144,16 @@ float3 KSP2_ReentryEmission(float2 uv, float3 vtxNormal, float3 positionWS, floa
     float3 headingWs = usesPartGlow ? _Ksp2GlowHeadingWs.xyz : _ReentryHeadingWs.xyz;
     float3 glowColor = usesPartGlow ? _Ksp2GlowColor.rgb : _ReentryColor.rgb;
 
+    // A cold part adds no light, so it skips the noise and the occlusion taps.
+    if (glowIntensity <= 1e-4)
+        return 0;
+
     float noiseOffset = KSP2_SimplexNoise(float3(uv, _SinTime.w) * noiseScale) * 0.5 + 0.5;
     float heat = saturate(noiseOffset * noiseIntensity + dot(-headingWs, vtxNormal) * 0.5 + normalEdgeOffset);
     float intensity = lerp(metallicMinMax.x, metallicMinMax.y, metallic) * glowIntensity * heat;
+
+    if (intensity <= 1e-4)
+        return 0;
 
     float visibility;
     UNITY_BRANCH
