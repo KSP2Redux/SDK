@@ -91,6 +91,15 @@ float4 CBL_SampleAndBlendHeight(TEXTURE2D_PARAM(tex, samp), float uvScale, CBLHe
     return lerp(l, f, ctx.hmNormYBlend);
 }
 
+// The same blend with gradients taken before the per-channel branch, so a channel without biome weight can skip its
+// fetches. Implicit derivatives are undefined inside a real branch.
+float4 CBL_SampleAndBlendHeightGrad(TEXTURE2D_PARAM(tex, samp), float uvScale, CBLHeightSampleCtx ctx, float4 faceGrad, float4 localGrad)
+{
+    float4 f = SAMPLE_TEXTURE2D_GRAD(tex, samp, ctx.faceUV * uvScale, faceGrad.xy * uvScale, faceGrad.zw * uvScale);
+    float4 l = SAMPLE_TEXTURE2D_GRAD(tex, samp, ctx.localUV * uvScale, localGrad.xy * uvScale, localGrad.zw * uvScale);
+    return lerp(l, f, ctx.hmNormYBlend);
+}
+
 // One decal applied to the prepass: moves the gradient diffs toward the decal's gradient and bends
 // the running normal (quaternion from the geometric normal, or the decal normal outright).
 void CBL_ApplyOneDecal(uint slot, float3 localPos, float3 localPosDdx, float3 localPosDdy, float decalFade, float3 geomNormalWS,
@@ -375,21 +384,32 @@ CBLPrepassOutput CBL_PrepassFragment(CBLPrepassVaryings i)
     hmCtx.hmNormYBlend = 1.0 - absY * absY2 * absY2;
 
     CBLHeightAccum hm = (CBLHeightAccum)0;
+    // Apple GPUs run a flattened branch's fetches whatever its condition, so on Metal the unweighted channels are
+    // skipped for real.
+#if defined(SHADER_API_METAL)
+    float4 hmFaceGrad = float4(ddx(hmCtx.faceUV), ddy(hmCtx.faceUV));
+    float4 hmLocalGrad = float4(ddx(hmCtx.localUV), ddy(hmCtx.localUV));
+    #define CBL_HEIGHT_BRANCH [branch]
+    #define CBL_HEIGHT_SAMPLE(T, S) CBL_SampleAndBlendHeightGrad(TEXTURE2D_ARGS(T, sampler_LinearRepeat), S, hmCtx, hmFaceGrad, hmLocalGrad)
+#else
+    #define CBL_HEIGHT_BRANCH [flatten]
+    #define CBL_HEIGHT_SAMPLE(T, S) CBL_SampleAndBlendHeight(TEXTURE2D_ARGS(T, sampler_LinearRepeat), S, hmCtx)
+#endif
 #if defined(SUB_ZONES_ENABLED)
     #define CBL_ACCUM_HEIGHT(C, idx) \
-        [flatten] if (0.001 < hmBiomeWeight.idx) \
+        CBL_HEIGHT_BRANCH if (0.001 < hmBiomeWeight.idx) \
         { \
-            hm.large += hmBiomeWeight.idx * largeSzFilter.idx * CBL_SampleAndBlendHeight(TEXTURE2D_ARGS(_LargeGradience##C, sampler_LinearRepeat), _LargeHeightMapUVScales.idx, hmCtx); \
-            hm.med += hmBiomeWeight.idx * midSzFilter.idx * CBL_SampleAndBlendHeight(TEXTURE2D_ARGS(_MidGradience##C, sampler_LinearRepeat), _MediumHeightMapUVScales.idx, hmCtx); \
-            hm.sz3 += hmBiomeWeight.idx * sz3SzFilter.idx * CBL_SampleAndBlendHeight(TEXTURE2D_ARGS(_Subzone3Gradience##C, sampler_LinearRepeat), _Subzone3HeightMapUVScales.idx, hmCtx); \
-            hm.sz4 += hmBiomeWeight.idx * sz4SzFilter.idx * CBL_SampleAndBlendHeight(TEXTURE2D_ARGS(_Subzone4Gradience##C, sampler_LinearRepeat), _Subzone4HeightMapUVScales.idx, hmCtx); \
+            hm.large += hmBiomeWeight.idx * largeSzFilter.idx * CBL_HEIGHT_SAMPLE(_LargeGradience##C, _LargeHeightMapUVScales.idx); \
+            hm.med += hmBiomeWeight.idx * midSzFilter.idx * CBL_HEIGHT_SAMPLE(_MidGradience##C, _MediumHeightMapUVScales.idx); \
+            hm.sz3 += hmBiomeWeight.idx * sz3SzFilter.idx * CBL_HEIGHT_SAMPLE(_Subzone3Gradience##C, _Subzone3HeightMapUVScales.idx); \
+            hm.sz4 += hmBiomeWeight.idx * sz4SzFilter.idx * CBL_HEIGHT_SAMPLE(_Subzone4Gradience##C, _Subzone4HeightMapUVScales.idx); \
         }
 #else
     #define CBL_ACCUM_HEIGHT(C, idx) \
-        [flatten] if (0.001 < hmBiomeWeight.idx) \
+        CBL_HEIGHT_BRANCH if (0.001 < hmBiomeWeight.idx) \
         { \
-            hm.large += hmBiomeWeight.idx * CBL_SampleAndBlendHeight(TEXTURE2D_ARGS(_LargeGradience##C, sampler_LinearRepeat), _LargeHeightMapUVScales.idx, hmCtx); \
-            hm.med += hmBiomeWeight.idx * CBL_SampleAndBlendHeight(TEXTURE2D_ARGS(_MidGradience##C, sampler_LinearRepeat), _MediumHeightMapUVScales.idx, hmCtx); \
+            hm.large += hmBiomeWeight.idx * CBL_HEIGHT_SAMPLE(_LargeGradience##C, _LargeHeightMapUVScales.idx); \
+            hm.med += hmBiomeWeight.idx * CBL_HEIGHT_SAMPLE(_MidGradience##C, _MediumHeightMapUVScales.idx); \
         }
 #endif
     CBL_ACCUM_HEIGHT(R, x)
@@ -397,6 +417,8 @@ CBLPrepassOutput CBL_PrepassFragment(CBLPrepassVaryings i)
     CBL_ACCUM_HEIGHT(B, z)
     CBL_ACCUM_HEIGHT(A, w)
     #undef CBL_ACCUM_HEIGHT
+    #undef CBL_HEIGHT_BRANCH
+    #undef CBL_HEIGHT_SAMPLE
 
     CBLHeightDiffs diffs;
 #if defined(REDUX_GRADIENCE)
