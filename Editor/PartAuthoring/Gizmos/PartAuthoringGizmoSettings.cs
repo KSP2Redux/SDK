@@ -34,7 +34,16 @@ namespace Ksp2UnityTools.Editor.PartAuthoring.Gizmos
         private const string PREF_KEY_SHOW_SOLAR_INCIDENCE = "PartAuthoring.Gizmos.ShowSolarPanelIncidence";
         private const string PREF_KEY_SHOW_INTAKE_DIRECTION = "PartAuthoring.Gizmos.ShowResourceIntakeDirection";
         private const string PREF_KEY_SHOW_RADIATOR_SURFACE = "PartAuthoring.Gizmos.ShowActiveRadiatorSurface";
+        private const string PREF_KEY_SHOW_PLACEMENT_ROTATION = "PartAuthoring.Gizmos.ShowPlacementRotation";
 
+        /// <summary>
+        /// Gets or sets a value indicating whether the placement rotation icon is drawn in the SceneView.
+        /// </summary>
+        public static bool ShowPlacementRotation
+        {
+            get => EditorPrefs.GetBool(PREF_KEY_SHOW_PLACEMENT_ROTATION,true);
+            set => EditorPrefs.SetBool(PREF_KEY_SHOW_PLACEMENT_ROTATION, value);
+        }
         /// <summary>
         /// Gets or sets a value indicating whether the centre-of-mass icon is drawn in the SceneView.
         /// </summary>

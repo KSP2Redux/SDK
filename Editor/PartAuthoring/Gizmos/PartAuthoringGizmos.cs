@@ -757,5 +757,10 @@ namespace Ksp2UnityTools.Editor.PartAuthoring.Gizmos
                 Handles.DrawLine(origin, origin + t.forward * axisLen);
             }
         }
+        [DrawGizmo(GizmoType.Active | GizmoType.Selected)]
+        public static void DrawPlacementRotation(CorePartData corePartData, GizmoType gizmoType)
+        {
+            
+        }
     }
 }
