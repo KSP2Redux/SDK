@@ -61,6 +61,7 @@
                     <engine:Button name="gizmo-pill-solar-incidence"   text="Solar Incidence"          class="sdk-pill" />
                     <engine:Button name="gizmo-pill-intake-direction"  text="Intake Direction"         class="sdk-pill" />
                     <engine:Button name="gizmo-pill-radiator-surface"  text="Radiator Surface"         class="sdk-pill" />
+                    <engine:Button name="gizmo-pill-oab-rotation" text="Default OAB Rotation Gizmo" class="sdk-pill" tooltip="Draws an arrow which points at the center of the part showing what part of it will be looked at by the player in the OAB." />
                 </engine:VisualElement>
             </engine:VisualElement>
 
