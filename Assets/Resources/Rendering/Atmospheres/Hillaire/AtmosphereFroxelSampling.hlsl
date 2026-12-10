@@ -33,29 +33,48 @@ float AtmosphereFroxelDepth(uint slice, float start, float end)
 Texture3D<float4> _AtmosphereFroxelRadiance;
 Texture3D<float3> _AtmosphereFroxelOpticalDepth;
 
-bool AtmosphereSampleFroxel(float2 uv, float distance, float start, float end, bool hitsGround,
-    out float3 radiance, out float3 transmittance)
+bool AtmosphereFroxelCoordinates(float2 uv, float distance, float start, float end, out float3 uvw)
 {
-    radiance = 0.0;
-    transmittance = 1.0;
-    if (distance <= start || distance > end || any(uv < 0.0) || any(uv > 1.0))
+    uvw = 0.0;
+    if (distance <= start || distance > end || end <= start || any(uv < 0.0) || any(uv > 1.0))
         return false;
 
     float slice = sqrt(saturate((distance - start) / (end - start))) * (KSP2_ATMOSPHERE_FROXEL_SIZE - 1);
     // The first interval is particularly sensitive to interpolation over nearby, nearly clear foreground.
     if (slice < 1.0)
         return false;
-
     float3 texel = float3(uv * (KSP2_ATMOSPHERE_FROXEL_SIZE - 1), slice);
-    float3 uvw = (texel + 0.5) / KSP2_ATMOSPHERE_FROXEL_SIZE;
+    uvw = (texel + 0.5) / KSP2_ATMOSPHERE_FROXEL_SIZE;
+    return true;
+}
+
+bool AtmosphereSampleFroxelRadiance(float3 uvw, bool hitsGround, out float3 radiance)
+{
     float4 sampleData = _AtmosphereFroxelRadiance.SampleLevel(sampler_LinearClamp, uvw, 0.0);
     // Do not interpolate two rays with different endpoints across a silhouette.
-    if (sampleData.a != (hitsGround ? -1.0 : 1.0))
-        return false;
-
     radiance = sampleData.rgb;
+    return sampleData.a == (hitsGround ? -1.0 : 1.0);
+}
+
+float3 AtmosphereSampleFroxelTransmittance(float3 uvw)
+{
     // R11G11B10 retains more precision here than it does for transmittance near one.
-    transmittance = exp2(-_AtmosphereFroxelOpticalDepth.SampleLevel(sampler_LinearClamp, uvw, 0.0));
+    return exp2(-_AtmosphereFroxelOpticalDepth.SampleLevel(sampler_LinearClamp, uvw, 0.0));
+}
+
+bool AtmosphereSampleFroxel(float2 uv, float distance, float start, float end, bool hitsGround,
+    out float3 radiance, out float3 transmittance)
+{
+    radiance = 0.0;
+    transmittance = 1.0;
+    float3 uvw;
+    if (!AtmosphereFroxelCoordinates(uv, distance, start, end, uvw))
+        return false;
+    float3 cachedRadiance;
+    if (!AtmosphereSampleFroxelRadiance(uvw, hitsGround, cachedRadiance))
+        return false;
+    radiance = cachedRadiance;
+    transmittance = AtmosphereSampleFroxelTransmittance(uvw);
     return true;
 }
 #endif

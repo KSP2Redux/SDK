@@ -18,6 +18,9 @@ Shader "Redux/Environment/CelestialBody_Local"
 {
 	Properties
 	{
+		[HideInInspector] _PqsUseLocalPosition ("PQS Local Position", Float) = 0
+		_PqsGbufferZTest ("PQS GBuffer ZTest", Float) = 4
+		_PqsGbufferZWrite ("PQS GBuffer ZWrite", Float) = 1
 		// ===== Scaled-space maps (PARAMS Ã‚Â§3.1) =====
 		// Whole-planet equirectangular maps. Dominate the look from orbit and
 		// crossfade out as the local detail stack takes over. Each *FadeParams
@@ -600,6 +603,8 @@ Shader "Redux/Environment/CelestialBody_Local"
 			#pragma target 5.0
 			#pragma vertex CBL_ForwardVertex
 			#pragma fragment CBL_ForwardFragment
+			#pragma multi_compile_local_fragment _ PQS_SCALED_ONLY
+			#pragma multi_compile_local_fragment _ PQS_CASCADE_4
 
 			// The variant set of the CelestialBody_Local port this pass includes.
 			#pragma multi_compile_local_fragment _ SUB_ZONES_ENABLED
@@ -752,6 +757,8 @@ Shader "Redux/Environment/CelestialBody_Local"
 		{
 			Name "GBuffer"
 			Tags { "LightMode" = "UniversalGBuffer" }
+			ZTest [_PqsGbufferZTest]
+			ZWrite [_PqsGbufferZWrite]
 			Stencil
 			{
 				Ref 32
@@ -766,6 +773,8 @@ Shader "Redux/Environment/CelestialBody_Local"
 			#pragma exclude_renderers gles3 glcore
 			#pragma vertex CBL_ForwardVertex
 			#pragma fragment CBL_GBufferFragment
+			#pragma multi_compile_local_fragment _ PQS_SCALED_ONLY
+			#pragma multi_compile_local_fragment _ PQS_CASCADE_4
 
 			#pragma multi_compile_local_fragment _ SUB_ZONES_ENABLED
 			#pragma multi_compile_fragment _ ANTI_TILE_QUALITY_ON

@@ -12,6 +12,7 @@ Shader "KSP2/Parts/Paintable"
     {
         // The port's reentry values, set at runtime through a material or property block. Declared like the port
         // declares them, so the batcher keeps both alike and the game's swap finds every property it expects.
+        [HideInInspector] _Ksp2IndirectStencilMask ("Indirect Lit Stencil Mask", Int) = 0
         [HideInInspector] _ReentryIntensity ("_ReentryIntensity", Float) = 0
         [HideInInspector] _ReentryEmissivePow ("_ReentryEmissivePow", Float) = 0
         [HideInInspector] _ReentryNoiseScale ("_ReentryNoiseScale", Float) = 0
@@ -124,6 +125,7 @@ Shader "KSP2/Parts/Paintable"
             #pragma target 4.5
             #pragma vertex KSP2StandardOpaque_ForwardVertex
             #pragma fragment KSP2StandardOpaque_ForwardFragment
+            #pragma multi_compile_local _ KSP2_VESSEL_INDIRECT
             #pragma multi_compile_instancing
             #pragma instancing_options renderinglayer
             #include_with_pragmas "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DOTS.hlsl"
@@ -148,6 +150,8 @@ Shader "KSP2/Parts/Paintable"
         {
             Name "GBuffer"
             Tags { "LightMode" = "UniversalGBuffer" }
+            // Explicit indirect draws have no URP RenderStateBlock to tag Lit pixels.
+            Stencil { Ref 32 WriteMask [_Ksp2IndirectStencilMask] Comp Always Pass Replace }
             Cull [_Culling]
             Offset [_Offset], [_Offset]
 
@@ -156,6 +160,8 @@ Shader "KSP2/Parts/Paintable"
             #pragma exclude_renderers gles3 glcore
             #pragma vertex KSP2StandardOpaque_ForwardVertex
             #pragma fragment KSP2StandardOpaque_GBufferFragment
+            #pragma multi_compile_local _ KSP2_VESSEL_INDIRECT
+            #pragma multi_compile_local_fragment _ KSP2_VESSEL_INDIRECT_SHADOWMASK
             #pragma multi_compile_instancing
             #pragma instancing_options renderinglayer
             #include_with_pragmas "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DOTS.hlsl"
@@ -186,6 +192,7 @@ Shader "KSP2/Parts/Paintable"
             #pragma target 4.5
             #pragma vertex KSP2_ShadowVertex
             #pragma fragment KSP2_ShadowFragment
+            #pragma multi_compile_local _ KSP2_VESSEL_INDIRECT
             #pragma multi_compile_instancing
             #pragma instancing_options renderinglayer
             #include_with_pragmas "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DOTS.hlsl"
@@ -208,6 +215,7 @@ Shader "KSP2/Parts/Paintable"
             #pragma target 4.5
             #pragma vertex KSP2_DepthVertex
             #pragma fragment KSP2_DepthFragment
+            #pragma multi_compile_local _ KSP2_VESSEL_INDIRECT
             #pragma multi_compile_instancing
             #pragma instancing_options renderinglayer
             #include_with_pragmas "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DOTS.hlsl"
@@ -228,6 +236,7 @@ Shader "KSP2/Parts/Paintable"
             #pragma target 4.5
             #pragma vertex KSP2_DepthVertex
             #pragma fragment KSP2_DepthNormalsFragment
+            #pragma multi_compile_local _ KSP2_VESSEL_INDIRECT
             #pragma multi_compile_instancing
             #pragma instancing_options renderinglayer
             #include_with_pragmas "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DOTS.hlsl"
@@ -257,6 +266,7 @@ Shader "KSP2/Parts/Paintable"
             #pragma target 4.5
             #pragma vertex KSP2_MotionVectorVertex
             #pragma fragment KSP2_MotionVectorFragment
+            #pragma multi_compile_local _ KSP2_VESSEL_INDIRECT
             #pragma multi_compile_instancing
             #pragma instancing_options renderinglayer
             #include_with_pragmas "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DOTS.hlsl"

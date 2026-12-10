@@ -8,7 +8,7 @@
 //
 //   _KSP2TerrainShadowMap0 to 2       the cascades, nearest first, D32 shadow maps
 //   _KSP2TerrainShadowMatrices[3]     world to shadow coordinates for this frame (the body's motion folded in)
-//   _KSP2TerrainShadowParams          x cascades in use (0 off), y texel size in shadow coordinates
+//   _KSP2TerrainShadowParams          x cascades in use (0 off), y texel size in shadow coordinates, z first active index
 //   _KSP2TerrainShadowNormalOffsets   receiver normal offset per cascade in metres (xyz)
 //
 // Scaled-space shaders define KSP2_NO_TERRAIN_SHADOW: their positions are not in the local scene's space.
@@ -61,6 +61,7 @@ float KSP2_TerrainShadow(float3 positionWS, float3 normalWS)
     return 1.0;
 #else
     int count = (int)_KSP2TerrainShadowParams.x;
+    int firstActive = (int)_KSP2TerrainShadowParams.z;
     float texel = _KSP2TerrainShadowParams.y;
     float shadow = 1.0;
     float remaining = 1.0;
@@ -68,7 +69,7 @@ float KSP2_TerrainShadow(float3 positionWS, float3 normalWS)
     {
         [unroll] for (int i = 0; i < KSP2_TERRAIN_SHADOW_CASCADES; i++)
         {
-            [branch] if (i < count && remaining > 0.0)
+            [branch] if (i >= firstActive && i < count && remaining > 0.0)
             {
                 float3 offsetPosition = positionWS + normalWS * _KSP2TerrainShadowNormalOffsets[i];
                 float3 coord = mul(_KSP2TerrainShadowMatrices[i], float4(offsetPosition, 1.0)).xyz;
@@ -96,14 +97,18 @@ float KSP2_TerrainShadow(float3 positionWS, float3 normalWS)
 float3 KSP2_TerrainShadowDebug(float3 positionWS, float3 normalWS)
 {
     int count = (int)_KSP2TerrainShadowParams.x;
+    int firstActive = (int)_KSP2TerrainShadowParams.z;
     [unroll] for (int i = 0; i < KSP2_TERRAIN_SHADOW_CASCADES; i++)
     {
-        float3 coord = mul(_KSP2TerrainShadowMatrices[i], float4(positionWS, 1.0)).xyz;
-        [branch] if (i < count && all(abs(coord.xy - 0.5) < 0.5))
+        [branch] if (i >= firstActive && i < count)
         {
-            float own = KSP2_TerrainShadowCascade(i, coord, 0.0);
-            float farthest = KSP2_TerrainShadowCascade(i, float3(coord.xy, 0.0), 0.0);
-            return float3(KSP2_TerrainShadow(positionWS, normalWS), own, farthest);
+            float3 coord = mul(_KSP2TerrainShadowMatrices[i], float4(positionWS, 1.0)).xyz;
+            [branch] if (all(abs(coord.xy - 0.5) < 0.5))
+            {
+                float own = KSP2_TerrainShadowCascade(i, coord, 0.0);
+                float farthest = KSP2_TerrainShadowCascade(i, float3(coord.xy, 0.0), 0.0);
+                return float3(KSP2_TerrainShadow(positionWS, normalWS), own, farthest);
+            }
         }
     }
 

@@ -13,6 +13,7 @@
 #define KSP2_CELESTIALBODY_LOCAL_COMMON_INCLUDED
 
 #include "../Include/KSP2DetailSampling.hlsl"
+#include "../Include/KSP2PqsPosition.hlsl"
 
 // ---------------------------------------------------------------------------
 // Quad-mesh vertex stream. The terrain has no vertex buffer: PQSRenderer draws it with
@@ -22,7 +23,7 @@
 // ---------------------------------------------------------------------------
 struct QuadMeshData
 {
-    float3 position;    // world space
+    float3 position;    // unit direction in the resident stream, resolved to world space on fetch
     float3 normal;      // PQS (object) space geometric normal
     float2 uv;          // planet UV (scaled-space maps, biome mask)
     float4 tangent;     // .xyz PQS space tangent, .w bitangent sign
@@ -162,7 +163,9 @@ float CBL_DecalEdgeFade(DecalInstance decal, float2 decalUV)
 // ---------------------------------------------------------------------------
 QuadMeshData CBL_FetchVisibleVertex(uint vertexID)
 {
-    return QuadMeshDataBuffer[VisibleQuadMeshIndices[vertexID]];
+    QuadMeshData q = QuadMeshDataBuffer[VisibleQuadMeshIndices[vertexID]];
+    q.position = KSP2_PqsResolvePosition(q.position, q.height.w);
+    return q;
 }
 
 uint CBL_TriangleFlags(uint vertexID)
@@ -202,9 +205,11 @@ float CBL_ClipDistance(uint flags, uint zoneMask)
     return clipDist;
 }
 
-// LOD transition: 4x4 Bayer ordered dither against _Transition.
+// LOD transition: 4x4 Bayer ordered dither against _Transition. Compiled out when no transition is active so the
+// hardware can keep early depth testing.
 void CBL_DitherAlphaTest(float2 pixelPos)
 {
+#if defined(PQS_DITHER_TRANSITION)
     static const float4x4 kDitherMatrix = float4x4(
          1.0 / 17.0,  9.0 / 17.0,  3.0 / 17.0, 11.0 / 17.0,
         13.0 / 17.0,  5.0 / 17.0, 15.0 / 17.0,  7.0 / 17.0,
@@ -213,6 +218,7 @@ void CBL_DitherAlphaTest(float2 pixelPos)
     uint2 dc = uint2(pixelPos) & 3u;
     if ((1.0 - _Transition) < kDitherMatrix[dc.y][dc.x])
         discard;
+#endif
 }
 
 #endif // KSP2_CELESTIALBODY_LOCAL_COMMON_INCLUDED

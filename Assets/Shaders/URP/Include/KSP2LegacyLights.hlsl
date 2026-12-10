@@ -27,6 +27,7 @@ float _ReentryContactEnabled;
 float _ReentryContactLightSlots[MAX_VISIBLE_LIGHTS];
 float4x4 _ReentryContactWorldToFlow[4];
 float4 _ReentryContactRects[4];
+// xy is contact falloff. zw decodes normalized windward depth from the half-float capture.
 float4 _ReentryContactParams[4];
 TEXTURE2D(_ReentryContactSurface0); TEXTURE2D(_ReentryContactEdge0);
 TEXTURE2D(_ReentryContactSurface1); TEXTURE2D(_ReentryContactEdge1);
@@ -34,7 +35,7 @@ TEXTURE2D(_ReentryContactSurface2); TEXTURE2D(_ReentryContactEdge2);
 TEXTURE2D(_ReentryContactSurface3); TEXTURE2D(_ReentryContactEdge3);
 
 float KSP2_ReentryContactProximity(TEXTURE2D_PARAM(surfaceTexture, surfaceSampler),
-    TEXTURE2D_PARAM(edgeTexture, edgeSampler), float2 uv, float3 position, float4 rect, float invRangeSqr)
+    TEXTURE2D_PARAM(edgeTexture, edgeSampler), float2 uv, float3 position, float4 rect, float4 parameters)
 {
     float4 surface = SAMPLE_TEXTURE2D_LOD(surfaceTexture, surfaceSampler, uv, 0);
     float distanceSqr;
@@ -42,7 +43,7 @@ float KSP2_ReentryContactProximity(TEXTURE2D_PARAM(surfaceTexture, surfaceSample
     if (surface.z >= 0.5)
     {
         // Inside the silhouette, only the separation from the windward depth is needed.
-        float separation = position.z - surface.w / surface.z;
+        float separation = position.z - mad(surface.w / surface.z, parameters.w, parameters.z);
         distanceSqr = separation * separation;
     }
     else
@@ -52,11 +53,11 @@ float KSP2_ReentryContactProximity(TEXTURE2D_PARAM(surfaceTexture, surfaceSample
         float4 edge = SAMPLE_TEXTURE2D_LOD(edgeTexture, edgeSampler, uv, 0);
         if (edge.w <= 0)
             return 0;
-        float3 contact = float3(rect.xy + edge.xy * rect.zw, edge.z);
+        float3 contact = float3(rect.xy + edge.xy * rect.zw, mad(edge.z, parameters.w, parameters.z));
         float3 delta = position - contact;
         distanceSqr = dot(delta, delta);
     }
-    return rcp(1 + distanceSqr * invRangeSqr);
+    return rcp(1 + distanceSqr * parameters.x);
 }
 
 float KSP2_ReentryContactAttenuation(int lightIndex, float3 positionWS, float attenuation)
@@ -71,13 +72,13 @@ float KSP2_ReentryContactAttenuation(int lightIndex, float3 positionWS, float at
     float3 position = mul(_ReentryContactWorldToFlow[slot], float4(positionWS, 1)).xyz;
     float4 rect = _ReentryContactRects[slot];
     float2 uv = (position.xy - rect.xy) / rect.zw;
-    float2 falloff = _ReentryContactParams[slot].xy;
+    float4 falloff = _ReentryContactParams[slot];
     if (any(uv < 0) || any(uv > 1))
         return attenuation * falloff.y;
 
     #define REENTRY_CONTACT_PROXIMITY(index) KSP2_ReentryContactProximity( \
         TEXTURE2D_ARGS(_ReentryContactSurface##index, sampler_LinearClamp), \
-        TEXTURE2D_ARGS(_ReentryContactEdge##index, sampler_PointClamp), uv, position, rect, falloff.x)
+        TEXTURE2D_ARGS(_ReentryContactEdge##index, sampler_PointClamp), uv, position, rect, falloff)
     float proximity;
     UNITY_BRANCH
     if (slot == 0) { proximity = REENTRY_CONTACT_PROXIMITY(0); }

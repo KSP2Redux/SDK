@@ -11,10 +11,28 @@
 #ifndef KSP2_SCENERY_STANDARD_OPAQUE_FORWARD_INCLUDED
 #define KSP2_SCENERY_STANDARD_OPAQUE_FORWARD_INCLUDED
 
+#include "../Include/KSP2VesselIndirect.hlsl"
+#include "../Include/KSP2PartVisualState.hlsl"
+#if defined(KSP2_VESSEL_INDIRECT)
+    // The explicit draw has no Unity renderer layer or visual handle in UnityPerDraw.
+    #define GetMeshRenderingLayer() (_Ksp2IndirectRenderingLayer)
+    #define EncodeMeshRenderingLayer() (_Ksp2IndirectRenderingLayer & _RenderingLayerMaxInt)
+    static uint ksp2IndirectVisualHandle;
+    #define KSP2_TryGetPartGlow(intensity) KSP2_TryGetPartGlowWithHandle(ksp2IndirectVisualHandle, intensity)
+#endif
 #include "../Include/KSP2Lighting.hlsl"
 #include "../Include/KSP2Reentry.hlsl"
-#include "../Include/KSP2PartVisualState.hlsl"
+#if defined(KSP2_VESSEL_INDIRECT)
+    #undef KSP2_TryGetPartGlow
+#endif
 #if defined(KSP2_GBUFFER_PASS)
+    // Redux's render-graph G-buffer keeps its depth slice for separate deferred draws.
+    #if defined(KSP2_VESSEL_INDIRECT) && !defined(_RENDER_PASS_ENABLED)
+        #define _RENDER_PASS_ENABLED
+    #endif
+    #if defined(KSP2_VESSEL_INDIRECT_SHADOWMASK) && !defined(SHADOWS_SHADOWMASK)
+        #define SHADOWS_SHADOWMASK
+    #endif
     #include "../Include/KSP2GBuffer.hlsl"
 #endif
 #if defined(LOD_FADE_CROSSFADE)
@@ -53,7 +71,11 @@ struct KSP2StandardOpaqueAttributes
     float4 tangentOS  : TANGENT;
     float2 uv0        : TEXCOORD0;
     float2 uv1        : TEXCOORD1;
+#if defined(KSP2_VESSEL_INDIRECT)
+    uint indirectInstance : SV_InstanceID;
+#else
     UNITY_VERTEX_INPUT_INSTANCE_ID
+#endif
 };
 
 struct KSP2StandardOpaqueVaryings
@@ -64,23 +86,42 @@ struct KSP2StandardOpaqueVaryings
     float3 normalWS   : TEXCOORD2;
     float4 tangentWS  : TEXCOORD3; // w = bitangent sign
     float  fogFactor  : TEXCOORD4;
+#if defined(KSP2_VESSEL_INDIRECT)
+    nointerpolation uint visualHandle : TEXCOORD5;
+#else
     UNITY_VERTEX_INPUT_INSTANCE_ID
+#endif
     UNITY_VERTEX_OUTPUT_STEREO
 };
 
 KSP2StandardOpaqueVaryings KSP2StandardOpaque_ForwardVertex(KSP2StandardOpaqueAttributes input)
 {
     KSP2StandardOpaqueVaryings output = (KSP2StandardOpaqueVaryings)0;
+#if defined(KSP2_VESSEL_INDIRECT)
+    uint slot = KSP2_IndirectPartSlot(input.indirectInstance);
+    Ksp2IndirectVisual visual = _Ksp2PartVisuals[slot];
+    Ksp2IndirectAffine part = _Ksp2PartLocalPoses[slot];
+    Ksp2IndirectAffine cluster = _Ksp2ClusterTransforms[visual.clusterSlot].current;
+    float3 positionRelWS = KSP2_IndirectPosition(cluster, part, input.positionOS.xyz);
+    output.positionCS = KSP2_IndirectClip(positionRelWS);
+    output.positionWS = positionRelWS + _Ksp2IndirectCameraWorldPos;
+    float signDet;
+    output.normalWS = KSP2_IndirectNormal(cluster, part, input.normalOS, signDet);
+    output.tangentWS = float4(SafeNormalize(KSP2_IndirectDirection(cluster,
+        KSP2_IndirectDirection(part, input.tangentOS.xyz))), input.tangentOS.w * signDet);
+    output.visualHandle = visual.paintId;
+#else
     UNITY_SETUP_INSTANCE_ID(input);
     UNITY_TRANSFER_INSTANCE_ID(input, output);
-    UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(output);
     VertexPositionInputs positionInputs = GetVertexPositionInputs(input.positionOS.xyz);
     output.positionCS = positionInputs.positionCS;
     output.positionWS = positionInputs.positionWS;
     output.normalWS = TransformObjectToWorldNormal(input.normalOS);
     output.tangentWS = float4(TransformObjectToWorldDir(input.tangentOS.xyz), input.tangentOS.w * GetOddNegativeScale());
+#endif
+    UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(output);
     output.uv = float4(input.uv0 * _MainTex_ST.xy + _MainTex_ST.zw, input.uv1 * _PaintMaskGlossMap_ST.xy + _PaintMaskGlossMap_ST.zw);
-    output.fogFactor = ComputeFogFactor(positionInputs.positionCS.z);
+    output.fogFactor = ComputeFogFactor(output.positionCS.z);
     return output;
 }
 
@@ -113,7 +154,12 @@ KSP2Surface KSP2StandardOpaque_Surface(KSP2StandardOpaqueVaryings input, out flo
     float4 paintA = _PaintA;
     float4 paintB = _PaintB;
     float4 emissionColor = _EmissionColor;
+#if defined(KSP2_VESSEL_INDIRECT)
+    ksp2IndirectVisualHandle = input.visualHandle;
+    KSP2_ApplyPartVisualStateWithHandle(paintB, paintA, emissionColor, input.visualHandle);
+#else
     KSP2_ApplyPartVisualState(paintB, paintA, emissionColor);
+#endif
     float paintAW = paintA.a * paintMask.r;
     float paintBW = paintB.a * paintMask.g;
     float3 albedoB = lerp(_Color.rgb * albedoTex.rgb, paintB.rgb * paintMask.b, paintBW);
@@ -157,7 +203,9 @@ KSP2Surface KSP2StandardOpaque_Surface(KSP2StandardOpaqueVaryings input, out flo
 
 float4 KSP2StandardOpaque_ForwardFragment(KSP2StandardOpaqueVaryings input) : SV_Target
 {
+#if !defined(KSP2_VESSEL_INDIRECT)
     UNITY_SETUP_INSTANCE_ID(input);
+#endif
     UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(input);
     float3 normalWS, viewDirWS;
     KSP2Surface surface = KSP2StandardOpaque_Surface(input, normalWS, viewDirWS);
@@ -169,7 +217,9 @@ float4 KSP2StandardOpaque_ForwardFragment(KSP2StandardOpaqueVaryings input) : SV
 #if defined(KSP2_GBUFFER_PASS)
 GBufferFragOutput KSP2StandardOpaque_GBufferFragment(KSP2StandardOpaqueVaryings input)
 {
+#if !defined(KSP2_VESSEL_INDIRECT)
     UNITY_SETUP_INSTANCE_ID(input);
+#endif
     UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(input);
     float3 normalWS, viewDirWS;
     KSP2Surface surface = KSP2StandardOpaque_Surface(input, normalWS, viewDirWS);

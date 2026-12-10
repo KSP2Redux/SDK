@@ -131,6 +131,10 @@ CBUFFER_START(UnityPerMaterial)
     //              enable's scale and bias, the window weight being w * scale + bias. A slope window with a zero centre
     //              and up range that is enabled has both 0, so the layer gets no weight.
     float4 _CBLLayerFade[64];
+    // Indexed by channel: which height-map families (x large, y mid, z subzone 3, w subzone 4) any layer of the channel
+    // can read, 1 or 0, worked out when PqsRender packs the arrays. A layer counts only when it has a biome and an
+    // enable and a slope window that reads the gradient. See the prepass heightUsed test.
+    float4 _CBLChannelHeightMask[4];
     float4 _HeightblendFactor;
     float4 _DistanceResampleDistances;
     float4 _DistanceResampleUVScales;

@@ -10,6 +10,7 @@
 // ============================================================================
 
 #include "Common.cginc"
+#include "Packages/ksp2redux.sdk/Assets/Shaders/URP/Include/KSP2PqsPosition.hlsl"
 
 struct Appdata
 {
@@ -103,6 +104,7 @@ V2F vert(Appdata input)
     uint flags     = VisibleQuadMeshIndicesMask[input.vertexIndex / 3u];
 
     QuadMeshData q = QuadMeshDataBuffer[quadIndex];
+    q.position = KSP2_PqsResolvePosition(q.position, q.height.w);
 
     V2F o;
     o.clipPos = mul(unity_MatrixVP, float4(q.position, 1.0));

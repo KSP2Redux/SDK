@@ -39,6 +39,11 @@ float4 _GalaxyCubemapTexture_HDR;
 float4 _ObserverCubemapTexture_HDR;
 float4x4 _ReflectionPhysicsWorldToLocalMatrix;
 float4x4 _ReflectionToSkyboxRotationMatrix;
+float4x4 _ReflectionWorldToSkyboxMatrix;
+
+float _KSP2UseGlobalAmbientSH;
+float4 _KSP2AmbientSHAr, _KSP2AmbientSHAg, _KSP2AmbientSHAb;
+float4 _KSP2AmbientSHBr, _KSP2AmbientSHBg, _KSP2AmbientSHBb, _KSP2AmbientSHC;
 
 // CelestialBodyGIProbeData: three spherical-gaussian lobes (.xyz amplitude, .w sharpness) and axes.
 float4 _SGAmplitudeAndSharpness[3];
@@ -157,7 +162,9 @@ float3 KSP2_SphericalGaussianAmbient(float3 N)
 
 float3 KSP2_SkyboxDirection(float3 dir)
 {
-    return mul((float3x3)mul(_ReflectionToSkyboxRotationMatrix, _ReflectionPhysicsWorldToLocalMatrix), dir);
+    // SDK previews can render before the runtime initializes the global matrix.
+    return _ReflectionWorldToSkyboxMatrix[3][3] != 0.0
+        ? mul((float3x3)_ReflectionWorldToSkyboxMatrix, dir) : dir;
 }
 
 float3 KSP2_ObserverDirection(float3 dir)
@@ -271,7 +278,20 @@ void KSP2_IndirectLightingEclipsed(float3 positionWS, float3 N, float3 V, KSP2Su
     float3 envColor = KSP2_EnvironmentReflection(reflect(-V, N), positionWS, s.smoothness, normalizedScreenSpaceUV);
     envSpecular = envColor * KSP2_EnvironmentReflectionWeight(N, V, s.smoothness, 0.96 - s.metallic * 0.96, s.F0, s.occlusion);
 
-    float3 ambient = _DiffuseAmbientIntensity * (KSP2_SphericalGaussianAmbient(N) + SampleSH(N));
+    float3 ambientSH;
+    if (_KSP2UseGlobalAmbientSH > 0.5)
+    {
+        ambientSH = SHEvalLinearL0L1(N, _KSP2AmbientSHAr, _KSP2AmbientSHAg, _KSP2AmbientSHAb)
+                  + SHEvalLinearL2(N, _KSP2AmbientSHBr, _KSP2AmbientSHBg, _KSP2AmbientSHBb, _KSP2AmbientSHC);
+#ifdef UNITY_COLORSPACE_GAMMA
+        ambientSH = LinearToSRGB(ambientSH);
+#endif
+    }
+    else
+    {
+        ambientSH = SampleSH(N);
+    }
+    float3 ambient = _DiffuseAmbientIntensity * (KSP2_SphericalGaussianAmbient(N) + ambientSH);
     float3 diffuseCube = KSP2_SampleDiffuseEnvironment(N, positionWS, normalizedScreenSpaceUV);
     ambientDiffuse = (ambient + diffuseCube * _DiffuseCubemapIntensity) * s.occlusion;
 
@@ -352,6 +372,20 @@ void KSP2_ApplyLocalSun(inout Light mainLight, float3 positionWS, float3 N)
     mainLight.color *= KSP2_LocalSunTint(positionWS, mainLight.direction);
 }
 
+// Return whether a sun BRDF is needed. The debug path still needs the complete tint and attenuation.
+bool KSP2_TryApplyLocalSun(inout Light mainLight, float3 positionWS, float3 N, float eclipse, bool inspectSun)
+{
+    [branch] if (!inspectSun && (eclipse == 0.0 || mainLight.shadowAttenuation == 0.0))
+        return false;
+
+    mainLight.shadowAttenuation *= eclipse * KSP2_TerrainShadow(positionWS, N);
+    [branch] if (!inspectSun && mainLight.shadowAttenuation == 0.0)
+        return false;
+
+    mainLight.color *= KSP2_LocalSunTint(positionWS, mainLight.direction);
+    return true;
+}
+
 float3 KSP2_DirectLighting(float3 positionWS, float4 positionCS, float3 N, float3 V, KSP2Surface s, float2 normalizedScreenSpaceUV)
 {
     InputData inputData = (InputData)0;
@@ -383,12 +417,13 @@ float3 KSP2_DirectLighting(float3 positionWS, float4 positionCS, float3 N, float
     Light mainLight = GetMainLight(inputData, shadowMask, aoFactor);
     // The local sun carries the night and the atmosphere's colour at the observer. A pixel past the terminator or in a
     // moon's shadow goes darker, and takes its own colour of the light.
-    KSP2_ApplyLocalSun(mainLight, positionWS, N);
 #ifdef _LIGHT_LAYERS
     if (IsMatchingLightLayer(mainLight.layerMask, meshRenderingLayers))
 #endif
     {
-        color += KSP2_ShadeSun(mainLight, N, V, s, cloudShadow);
+        float eclipse = KSP2_EclipseLocalSunFactor(positionWS);
+        [branch] if (cloudShadow != 0.0 && KSP2_TryApplyLocalSun(mainLight, positionWS, N, eclipse, false))
+            color += KSP2_ShadeSun(mainLight, N, V, s, cloudShadow);
     }
 
 #if defined(_ADDITIONAL_LIGHTS)

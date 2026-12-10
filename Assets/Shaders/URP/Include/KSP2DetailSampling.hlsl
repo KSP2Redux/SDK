@@ -85,18 +85,86 @@ CBLTileHash CBL_TileHash(float2 baseUV, float stochasticScale)
     return r;
 }
 
-// Detail array sample with explicit gradients (the un-hashed UV's), so it is valid inside the
-// per-triangle and per-layer branches.
+CBLTileHash CBL_TileHash(float2 baseUV, float stochasticScale, float2 uvDdx, float2 uvDdy)
+{
+#if defined(ANTI_TILE_QUALITY_ON)
+    float maxGradSq = max(dot(uvDdx, uvDdx), dot(uvDdy, uvDdy));
+    float2 scaled = (stochasticScale * 3.464) * baseUV;
+    float gridY = dot(float2(-0.57735026, 1.15470052), scaled);
+    float cellX = floor(scaled.x);
+    float cellY = floor(gridY);
+    float fracX = scaled.x - cellX;
+    float fracY = gridY - cellY;
+    float triTest = 1.0 - fracX - fracY;
+    bool inUpper = triTest >= 0.0;
+    float2 c0 = inUpper ? float2(cellX, cellY) : float2(cellX + 1.0, cellY + 1.0);
+    float2 c1 = inUpper ? float2(cellX, cellY + 1.0) : float2(cellX + 1.0, cellY);
+    float2 c2 = inUpper ? float2(cellX + 1.0, cellY) : float2(cellX, cellY + 1.0);
+    float3 w = max(float3(inUpper ? triTest : -triTest, inUpper ? fracY : 1.0 - fracY, inUpper ? fracX : 1.0 - fracX), 0.0);
+
+    CBLTileHash r;
+    [branch] if (maxGradSq > 0.0625)
+    {
+        // Only uv0 is sampled. Linear weights preserve the ordering unless sharpening underflows near a vertex.
+        [branch] if (min(w.y, w.z) < 1e-9)
+        {
+            w *= w;
+            w *= w;
+        }
+        if (w.x < w.y && w.x < w.z)
+            c0 = c2;
+        r.uv0 = CBL_CellOffset(c0) + baseUV;
+        r.uv1 = 0.0;
+        r.weights = float2(1.0, -1.0); // Single tap: uv0 is the only UV carried forward.
+        return r;
+    }
+
+    w *= w;
+    w *= w;
+    if (w.x < w.y && w.x < w.z)
+    {
+        c0 = c2;
+        w.x = w.z;
+    }
+    else if (w.y < w.z)
+    {
+        c1 = c2;
+        w.y = w.z;
+    }
+    r.uv0 = CBL_CellOffset(c0) + baseUV;
+    r.uv1 = CBL_CellOffset(c1) + baseUV;
+    r.weights = w.xy / max(w.x + w.y, 1e-6);
+    return r;
+#else
+    return CBL_TileHash(baseUV, stochasticScale);
+#endif
+}
+
+// Sample a hash prepared with gradients. Reuse its single-tap decision across textures and sampling phases.
+float4 CBL_SamplePreparedDetail(TEXTURE2D_ARRAY_PARAM(tex, samp), CBLTileHash h, float index, float2 uvDdx, float2 uvDdy)
+{
+#if defined(ANTI_TILE_QUALITY_ON)
+    [branch]
+    if (h.weights.y >= 0.0)
+        return SAMPLE_TEXTURE2D_ARRAY_GRAD(tex, samp, h.uv0, index, uvDdx, uvDdy) * h.weights.x
+             + SAMPLE_TEXTURE2D_ARRAY_GRAD(tex, samp, h.uv1, index, uvDdx, uvDdy) * h.weights.y;
+#endif
+    return SAMPLE_TEXTURE2D_ARRAY_GRAD(tex, samp, h.uv0, index, uvDdx, uvDdy);
+}
+
+// Detail array sample for callers that may not have prepared their hash with gradients.
 float4 CBL_SampleDetail(TEXTURE2D_ARRAY_PARAM(tex, samp), CBLTileHash h, float index, float2 uvDdx, float2 uvDdy)
 {
 #if defined(ANTI_TILE_QUALITY_ON)
-    // Both taps are fetched unconditionally so their latency overlaps. Stock's per-tap branches serialized it, which
-    // cost more than the fetches themselves.
-    return SAMPLE_TEXTURE2D_ARRAY_GRAD(tex, samp, h.uv0, index, uvDdx, uvDdy) * h.weights.x
-         + SAMPLE_TEXTURE2D_ARRAY_GRAD(tex, samp, h.uv1, index, uvDdx, uvDdy) * h.weights.y;
-#else
-    return SAMPLE_TEXTURE2D_ARRAY_GRAD(tex, samp, h.uv0, index, uvDdx, uvDdy);
+    // Far detail, where one pixel spans a large part of a texture repeat, is smooth enough that the second tap changes
+    // nothing visible, so it takes one tap. Otherwise both taps are fetched unconditionally so their latency overlaps.
+    // Stock's per-tap branches serialized it, which cost more than the fetches themselves.
+    float maxGradSq = max(dot(uvDdx, uvDdx), dot(uvDdy, uvDdy));
+    [branch]
+    if (maxGradSq > 0.0625)
+        h.weights.y = -1.0;
 #endif
+    return CBL_SamplePreparedDetail(TEXTURE2D_ARRAY_ARGS(tex, samp), h, index, uvDdx, uvDdy);
 }
 
 // Grading around mid grey: brightness, contrast, then saturation.
@@ -210,8 +278,16 @@ float CBL_PolarFaceBlend(float faceWeight)
 CBLNormalLayer CBL_DecodeAndReorientNormal(float4 faceSample, float4 localSample, CBLNormalSampleCtx ctx, float4 fadeParams,
                                            CBLFrame frame, float3x3 pqsToWorld)
 {
-    float3 faceN = CBL_DecodeDxt5nm(faceSample);
-    float3 tbnNorm = normalize(frame.tangentWS * faceN.x + frame.bitangentWS * faceN.y + frame.normalWS * faceN.z);
+    CBLNormalLayer r;
+    r.fade = fadeParams;
+    // Redux: at either end of the polar blend the other sample carries no weight, so its decode is skipped.
+    [branch]
+    if (ctx.normYBlend >= 1.0)
+    {
+        float3 faceOnly = CBL_DecodeDxt5nm(faceSample);
+        r.normal = normalize(frame.tangentWS * faceOnly.x + frame.bitangentWS * faceOnly.y + frame.normalWS * faceOnly.z);
+        return r;
+    }
 
     float3 localN = CBL_DecodeDxt5nm(localSample);
     float absYP1 = abs(ctx.normLocalPos.y) + 1.0;
@@ -223,9 +299,16 @@ CBLNormalLayer CBL_DecodeAndReorientNormal(float4 faceSample, float4 localSample
     float3 reorientUnit = dot(reorientVec, reorientVec) < 0.0001 ? ctx.normLocalPos : normalize(reorientVec);
     float3 worldNorm = normalize(mul(pqsToWorld, reorientUnit));
 
-    CBLNormalLayer r;
+    [branch]
+    if (ctx.normYBlend <= 0.0)
+    {
+        r.normal = worldNorm;
+        return r;
+    }
+
+    float3 faceN = CBL_DecodeDxt5nm(faceSample);
+    float3 tbnNorm = normalize(frame.tangentWS * faceN.x + frame.bitangentWS * faceN.y + frame.normalWS * faceN.z);
     r.normal = lerp(worldNorm, tbnNorm, ctx.normYBlend);
-    r.fade = fadeParams;
     return r;
 }
 
@@ -269,6 +352,46 @@ CBLNormalLayer CBL_SampleMidNormal(TEXTURE2D_PARAM(tex, samp), float4 uvParams, 
     float3 yz_n = CBL_DecodeDxt5nm(SAMPLE_TEXTURE2D(tex, samp, triUV_YZ * uvParams.xy + uvParams.zw));
     float3 xz_n = CBL_DecodeDxt5nm(SAMPLE_TEXTURE2D(tex, samp, triUV_XZ * uvParams.xy + uvParams.zw));
     float3 xy_n = CBL_DecodeDxt5nm(SAMPLE_TEXTURE2D(tex, samp, triUV_XY * uvParams.xy + uvParams.zw));
+    float3 absP1 = abs(objNorm) + 1.0;
+    float yz_dot = dot(float3(objNorm.z, objNorm.y, absP1.x), float3(-yz_n.x, -yz_n.y, yz_n.z));
+    float xz_dot = dot(float3(objNorm.x, objNorm.z, absP1.y), float3(-xz_n.x, -xz_n.y, xz_n.z));
+    float xy_dot = dot(float3(objNorm.x, objNorm.y, absP1.z), float3(-xy_n.x, -xy_n.y, xy_n.z));
+    float3 reorient = float3(
+        objectNormal.x + triWeight.z * (xy_n.x + (xy_dot * objNorm.x) / absP1.z) + triWeight.x * triSign.x * (yz_dot - yz_n.z) + triWeight.y * (xz_n.x + (xz_dot * objNorm.x) / absP1.y),
+        objectNormal.y + triWeight.z * (xy_n.y + (xy_dot * objNorm.y) / absP1.z) + triWeight.x * (yz_n.y + (objNorm.y * yz_dot) / absP1.x) + triWeight.y * triSign.y * (xz_dot - xz_n.z),
+        objectNormal.z + triWeight.z * triSign.z * (xy_dot - xy_n.z) + triWeight.x * (yz_n.x + (objNorm.z * yz_dot) / absP1.x) + triWeight.y * (xz_n.y + (xz_dot * objNorm.z) / absP1.y));
+    CBLNormalLayer r;
+    r.normal = mul(pqsToWorld, normalize(reorient));
+    r.fade = fadeParams;
+    return r;
+}
+
+// CBL_SampleMidNormal with explicit plane UV gradients (ddx in xy, ddy in zw, before the texture's UV scale), so each
+// plane is sampled only where its triplanar weight is positive. A plane with no weight adds nothing to the sum.
+CBLNormalLayer CBL_SampleMidNormal(TEXTURE2D_PARAM(tex, samp), float4 uvParams, float4 fadeParams,
+                                   float3 objNorm, float3 objectNormal, float3 triWeight, float3 triSign,
+                                   float2 triUV_YZ, float2 triUV_XZ, float2 triUV_XY, float3x3 pqsToWorld,
+                                   float4 triGrad_YZ, float4 triGrad_XZ, float4 triGrad_XY)
+{
+    float3 yz_n = float3(0.0, 0.0, 1.0);
+    float3 xz_n = float3(0.0, 0.0, 1.0);
+    float3 xy_n = float3(0.0, 0.0, 1.0);
+    // A plane at or below a thousandth of the weight keeps its default flat normal.
+    bool useX = triWeight.x > 0.001;
+    bool useY = triWeight.y > 0.001;
+    bool useZ = triWeight.z > 0.001;
+    [branch]
+    if (useX)
+        yz_n = CBL_DecodeDxt5nm(SAMPLE_TEXTURE2D_GRAD(tex, samp, triUV_YZ * uvParams.xy + uvParams.zw,
+                                                      triGrad_YZ.xy * uvParams.xy, triGrad_YZ.zw * uvParams.xy));
+    [branch]
+    if (useY)
+        xz_n = CBL_DecodeDxt5nm(SAMPLE_TEXTURE2D_GRAD(tex, samp, triUV_XZ * uvParams.xy + uvParams.zw,
+                                                      triGrad_XZ.xy * uvParams.xy, triGrad_XZ.zw * uvParams.xy));
+    [branch]
+    if (useZ)
+        xy_n = CBL_DecodeDxt5nm(SAMPLE_TEXTURE2D_GRAD(tex, samp, triUV_XY * uvParams.xy + uvParams.zw,
+                                                      triGrad_XY.xy * uvParams.xy, triGrad_XY.zw * uvParams.xy));
     float3 absP1 = abs(objNorm) + 1.0;
     float yz_dot = dot(float3(objNorm.z, objNorm.y, absP1.x), float3(-yz_n.x, -yz_n.y, yz_n.z));
     float xz_dot = dot(float3(objNorm.x, objNorm.z, absP1.y), float3(-xz_n.x, -xz_n.y, xz_n.z));

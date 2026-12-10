@@ -35,15 +35,37 @@ struct CBLPrepassOutput
     float4 normal : SV_Target4;
 };
 
+#if defined(CBL_DECALS_PACKED4) || defined(CBL_DECALS_INFINITE)
+StructuredBuffer<uint> _PqsDecalRangeBaseVertices;
+#endif
+
 CBLPrepassVaryings CBL_PrepassVertex(uint vertexID : SV_VertexID)
 {
-    QuadMeshData q = CBL_FetchVisibleVertex(vertexID);
+#if defined(CBL_DECALS_PACKED4)
+    vertexID += _PqsDecalRangeBaseVertices[1u];
+#elif defined(CBL_DECALS_INFINITE)
+    vertexID += _PqsDecalRangeBaseVertices[2u];
+#endif
     uint flags = CBL_TriangleFlags(vertexID);
+    CBLPrepassVaryings o;
+    o.clipDist = CBL_ClipDistance(flags, CBL_PREPASS_ZONE);
+    // Redux: a clipped quad skips the mesh fetch, the frame and the transform. A NaN position culls the triangle.
+    [branch]
+    if (o.clipDist < 0.0)
+    {
+        o = (CBLPrepassVaryings)0;
+        o.positionCS = asfloat(0x7FC00000u);
+        o.clipDist = -1.0;
+#if defined(CBL_DECALS_PACKED4)
+        o.triangleData = 0u;
+#endif
+        return o;
+    }
+    QuadMeshData q = CBL_FetchVisibleVertex(vertexID);
     CBLFrame frame = CBL_BuildFrame(q);
 
-    CBLPrepassVaryings o;
+    // Redux: the same expression as CBL_ForwardVertex, so the two passes agree on the clip position bit for bit.
     o.positionCS = TransformWorldToHClip(q.position);
-    o.clipDist = CBL_ClipDistance(flags, CBL_PREPASS_ZONE);
     o.uvHeight = float3(q.uv, q.height.w);
     o.positionWS = q.position;
     o.tangentWS = frame.tangentWS;
@@ -151,10 +173,14 @@ void CBL_ApplyOneDecal(uint slot, float3 localPos, float3 localPosDdx, float3 lo
 }
 
 void CBL_ApplyDecals(inout CBLHeightDiffs diffs, inout float3 nrmAccum, float3 localPos, float3 localPosDdx, float3 localPosDdy,
-                     float3 geomNormalWS, float cameraDist, uint triangleData)
+                     float3 geomNormalWS, float decalFade, uint triangleData)
 {
+#if defined(DECALS_ENABLED) && (defined(CBL_DECALS_PACKED4) || defined(CBL_DECALS_INFINITE))
+    [branch]
+    if (decalFade == 0.0)
+        return;
+#endif
 #if defined(DECALS_ENABLED) && defined(CBL_DECALS_PACKED4)
-    float decalFade = CBL_DecalFade(cameraDist);
     [unroll]
     for (uint i = 0u; i < 4u; ++i)
     {
@@ -164,7 +190,6 @@ void CBL_ApplyDecals(inout CBLHeightDiffs diffs, inout float3 nrmAccum, float3 l
             CBL_ApplyOneDecal(slot, localPos, localPosDdx, localPosDdy, decalFade, geomNormalWS, diffs, nrmAccum);
     }
 #elif defined(DECALS_ENABLED) && defined(CBL_DECALS_INFINITE)
-    float decalFade = CBL_DecalFade(cameraDist);
     uint count = (uint)max(decalInstanceCount, 0.0);
     [loop]
     for (uint i = 0u; i < count; ++i)
@@ -265,27 +290,97 @@ float4 CBL_ChannelLayerWeights(uint channel, bool biomeActive, float4 biomeChan,
 // ---------------------------------------------------------------------------
 // Fragment
 // ---------------------------------------------------------------------------
+float _PqsAllowLayerWeightEarlyOut;
+float _PqsPrepassDistanceState;
 #if defined(CBL_NORMALS_ONLY)
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/GBufferCommon.hlsl"
 float _PqsNormalsOct;
 half4 CBL_PrepassFragment(CBLPrepassVaryings i) : SV_Target0
 #else
+float _PqsPackedPrepassNormal;
+
+float4 CBL_StorePrepassNormal(float3 normalWS)
+{
+    // Alpha distinguishes a written normal from a cleared texel in the packed target.
+    return float4(_PqsPackedPrepassNormal > 0.5 ? saturate(normalWS * 0.5 + 0.5) : normalWS, 1.0);
+}
+
 CBLPrepassOutput CBL_PrepassFragment(CBLPrepassVaryings i)
 #endif
 {
     CBL_DitherAlphaTest(i.positionCS.xy);
     float2 uv = i.uvHeight.xy;
-    float3 worldPos = i.positionWS;
-    float3 objectNormal = i.normalOS;
-    float cameraDist = distance(_WorldSpaceCameraPos, worldPos);
-
     CBLFrame frame;
     frame.tangentWS = i.tangentWS;
     frame.bitangentWS = i.bitangentWS;
     frame.normalWS = i.normalWS;
 
-    // Triplanar setup on PQS-space planes for the Mid normals.
+    // Both paths need the scaled map. Keep its implicit derivatives outside distance-dependent control flow.
+    float3 ts = CBL_DecodeDxt5nm(SAMPLE_TEXTURE2D(_NormalScaledTex, sampler_LinearRepeat, uv));
+    float3 mapNormal = normalize(frame.tangentWS * ts.x + frame.bitangentWS * ts.y + frame.normalWS * ts.z);
+#if defined(CBL_DECALS_NONE)
+    // The CPU proved the fade for the whole draw, so this exit cannot strand a detail lane's derivatives.
+    [branch]
+#if defined(CBL_NORMALS_ONLY)
+    if (_PqsPrepassDistanceState >= 1.0)
+    {
+        float3 normal = normalize(mapNormal);
+        return half4(_PqsNormalsOct > 0.5 ? PackGBufferNormal(normal) : normal, 0.0);
+    }
+#else
+    if (_PqsAllowLayerWeightEarlyOut > 0.5 && _PqsPrepassDistanceState >= 2.0)
+    {
+        CBLPrepassOutput o = (CBLPrepassOutput)0;
+        o.normal = CBL_StorePrepassNormal(mapNormal);
+        return o;
+    }
+#endif
+#endif
+
+    float2 uvDdx = ddx(uv), uvDdy = ddy(uv);
+    float3 worldPos = i.positionWS;
+    float cameraDist = distance(_WorldSpaceCameraPos, worldPos);
+    float normalFade = CBL_RampFade(cameraDist, _NormalScaledFadeParams);
+    float albedoFade = CBL_RampFade(cameraDist, _AlbedoScaledFadeParams);
+    float packedFade = CBL_RampFade(cameraDist, _PackedScaledFadeParams);
+#if defined(DECALS_ENABLED) && (defined(CBL_DECALS_PACKED4) || defined(CBL_DECALS_INFINITE))
+    float decalFade = CBL_DecalFade(cameraDist);
+#else
+    const float decalFade = 0.0;
+#endif
+
+    // Capture gradients before the per-pixel distance branch can diverge within a pixel quad.
     float3 localPos = mul(_PQSToLocal, float4(worldPos, 1.0)).xyz;
+    float3 localPosDdx = ddx(localPos);
+    float3 localPosDdy = ddy(localPos);
+    float2 uvFace = float2(2.0 * uv.x, uv.y);
+    float3 normLocalPos = normalize(localPos);
+    float2 normLocalHalf = normLocalPos.xz * 0.5;
+    float2 faceDdx = ddx(uvFace), faceDdy = ddy(uvFace);
+    float2 polarDdx = ddx(normLocalHalf), polarDdy = ddy(normLocalHalf);
+    float2 faceDdxCoarse = ddx_coarse(uvFace), faceDdyCoarse = ddy_coarse(uvFace);
+    float2 polarDdxCoarse = ddx_coarse(normLocalHalf), polarDdyCoarse = ddy_coarse(normLocalHalf);
+
+    float3 scaledNormal = normalFade == 1.0 ? mapNormal : lerp(frame.normalWS, mapNormal, normalFade);
+    [branch]
+#if defined(CBL_NORMALS_ONLY)
+    if (normalFade >= 1.0 && decalFade <= 0.0)
+    {
+        float3 normal = normalize(scaledNormal);
+        return half4(_PqsNormalsOct > 0.5 ? PackGBufferNormal(normal) : normal, 0.0);
+    }
+#else
+    // Weighted overlays and diagnostic checkpoints still need the authored weights at any distance.
+    if (_PqsAllowLayerWeightEarlyOut > 0.5 && normalFade >= 1.0 && albedoFade >= 1.0 && packedFade >= 1.0 && decalFade <= 0.0)
+    {
+        CBLPrepassOutput o = (CBLPrepassOutput)0;
+        o.normal = CBL_StorePrepassNormal(scaledNormal);
+        return o;
+    }
+#endif
+
+    // Triplanar setup on PQS-space planes for the Mid normals.
+    float3 objectNormal = i.normalOS;
     float3 objNorm = normalize(objectNormal);
     float3 triWeightRaw = pow(abs(objNorm), abs(_TriplanarContrast) * TriplanarContrastBoost);
     float3 triWeight = triWeightRaw / max(triWeightRaw.x + triWeightRaw.y + triWeightRaw.z, 0.001);
@@ -294,33 +389,29 @@ CBLPrepassOutput CBL_PrepassFragment(CBLPrepassVaryings i)
     float2 triUV_YZ = float2(localPos.z, localPos.y) * triUVScale + _TriplanarUVScaleOffset.zw;
     float2 triUV_XZ = float2(localPos.x, localPos.z) * triUVScale + _TriplanarUVScaleOffset.zw;
     float2 triUV_XY = float2(localPos.x, localPos.y) * triUVScale + _TriplanarUVScaleOffset.zw;
+    // Redux: plane UV gradients (ddx in xy, ddy in zw) from the gradients captured above, so the Mid normals sample
+    // with explicit gradients inside their branches and each plane can be skipped when its weight is zero.
+    float4 triGrad_YZ = float4(localPosDdx.zy, localPosDdy.zy) * triUVScale.xyxy;
+    float4 triGrad_XZ = float4(localPosDdx.xz, localPosDdy.xz) * triUVScale.xyxy;
+    float4 triGrad_XY = float4(localPosDdx.xy, localPosDdy.xy) * triUVScale.xyxy;
 
     // Planar (Large / subzone) context: cube-face UV and pole-projected local UV.
-    float2 uvFace = float2(2.0 * uv.x, uv.y);
-    float3 normLocalPos = normalize(localPos);
-    float2 normLocalHalf = normLocalPos.xz * 0.5;
     float absY = abs(normLocalPos.y);
 
     CBLNormalSampleCtx normCtx;
     normCtx.faceUV = uvFace;
-    normCtx.faceDdx = ddx_coarse(uvFace);
-    normCtx.faceDdy = ddy_coarse(uvFace);
+    normCtx.faceDdx = faceDdxCoarse;
+    normCtx.faceDdy = faceDdyCoarse;
     normCtx.localUV = normLocalHalf;
-    normCtx.localDdx = ddx_coarse(normLocalHalf);
-    normCtx.localDdy = ddy_coarse(normLocalHalf);
+    normCtx.localDdx = polarDdxCoarse;
+    normCtx.localDdy = polarDdyCoarse;
     normCtx.normLocalPos = normLocalPos;
     normCtx.triSignYNorm = sign(normLocalPos.y);
     normCtx.normYBlend = CBL_PolarFaceBlend(1.0 - absY * absY * absY);
 
-    // Scaled-space normal, faded from the geometric normal by distance.
-    float3 ts = CBL_DecodeDxt5nm(SAMPLE_TEXTURE2D(_NormalScaledTex, sampler_LinearRepeat, uv));
-    float3 tbnNormal = frame.tangentWS * ts.x + frame.bitangentWS * ts.y + frame.normalWS * ts.z;
-    float normalFade = CBL_RampFade(cameraDist, _NormalScaledFadeParams);
-    float3 scaledNormal = lerp(frame.normalWS, normalize(tbnNormal), normalFade);
-
-    float4 biomeMask = SAMPLE_TEXTURE2D(_BiomeMaskTex, sampler_LinearRepeat, uv);
+    float4 biomeMask = SAMPLE_TEXTURE2D_GRAD(_BiomeMaskTex, sampler_LinearRepeat, uv, uvDdx, uvDdy);
     float4 biomeWeightNorm = biomeMask / max(biomeMask.x + biomeMask.y + biomeMask.z + biomeMask.w, 0.001);
-    float4 subzoneWeight = SAMPLE_TEXTURE2D(_SubzoneMaskTex, sampler_LinearRepeat, uv);
+    float4 subzoneWeight = SAMPLE_TEXTURE2D_GRAD(_SubzoneMaskTex, sampler_LinearRepeat, uv, uvDdx, uvDdy);
     float invBiomeWeightSum = 1.0 / max(biomeWeightNorm.x + biomeWeightNorm.y + biomeWeightNorm.z + biomeWeightNorm.w, 0.001);
     float4 hmBiomeWeight = invBiomeWeightSum * biomeWeightNorm;
 
@@ -342,27 +433,38 @@ CBLPrepassOutput CBL_PrepassFragment(CBLPrepassVaryings i)
 
     float4 sz3Sum = 0.0, sz4Sum = 0.0;
     #define CBL_TERM(layer, szF, idx) CBL_SubzoneNormalTerm(layer, (szF).idx, biomeWeightNorm.idx, cameraDist)
+    #define CBL_NORMAL_FILTER(szF, idx) (biomeWeightNorm.idx * (szF).idx >= 0.001)
     #define CBL_SAMPLE_SUBZONE_NORMALS(C, idx) \
-        sz3Sum += CBL_TERM(CBL_SampleArrayNormal(TEXTURE2D_ARRAY_ARGS(_SubZonesNormalTextureArray, sampler_LinearRepeat), _Subzone3Normal##C##UVParams, _Subzone3Normal##C##FadeParams, _Subzone3NormalIndices.idx, normCtx, frame, (float3x3)_PQSToWorld), sz3SzFilter, idx); \
-        sz4Sum += CBL_TERM(CBL_SampleArrayNormal(TEXTURE2D_ARRAY_ARGS(_SubZonesNormalTextureArray, sampler_LinearRepeat), _Subzone4Normal##C##UVParams, _Subzone4Normal##C##FadeParams, _Subzone4NormalIndices.idx, normCtx, frame, (float3x3)_PQSToWorld), sz4SzFilter, idx);
+        [branch] if (CBL_RampFade(cameraDist, _Subzone3Normal##C##FadeParams) > 0.0 && biomeWeightNorm.idx * sz3SzFilter.idx >= 0.001 && _Subzone3NormalIndices.idx >= 0.0) \
+            sz3Sum += CBL_TERM(CBL_SampleArrayNormal(TEXTURE2D_ARRAY_ARGS(_SubZonesNormalTextureArray, sampler_LinearRepeat), _Subzone3Normal##C##UVParams, _Subzone3Normal##C##FadeParams, _Subzone3NormalIndices.idx, normCtx, frame, (float3x3)_PQSToWorld), sz3SzFilter, idx); \
+        [branch] if (CBL_RampFade(cameraDist, _Subzone4Normal##C##FadeParams) > 0.0 && biomeWeightNorm.idx * sz4SzFilter.idx >= 0.001 && _Subzone4NormalIndices.idx >= 0.0) \
+            sz4Sum += CBL_TERM(CBL_SampleArrayNormal(TEXTURE2D_ARRAY_ARGS(_SubZonesNormalTextureArray, sampler_LinearRepeat), _Subzone4Normal##C##UVParams, _Subzone4Normal##C##FadeParams, _Subzone4NormalIndices.idx, normCtx, frame, (float3x3)_PQSToWorld), sz4SzFilter, idx);
 #else
     #define CBL_TERM(layer, szF, idx) CBL_LayerNormalTerm(layer, biomeWeightNorm.idx, cameraDist)
     #define CBL_SAMPLE_SUBZONE_NORMALS(C, idx)
+    #define CBL_NORMAL_FILTER(szF, idx) true
 #endif
     #define CBL_SAMPLE_CHANNEL_NORMALS(C, idx) \
         [branch] \
         if (biomeWeightNorm.idx > 0.0) \
         { \
-            midSum += CBL_TERM(CBL_SampleMidNormal(TEXTURE2D_ARGS(_MidNormal##C, sampler_LinearRepeat), _MidNormal##C##UVParams, _MidNormal##C##FadeParams, objNorm, objectNormal, triWeight, triSign, triUV_YZ, triUV_XZ, triUV_XY, (float3x3)_PQSToWorld), midSzFilter, idx); \
-            largeSum += CBL_TERM(CBL_SampleLargeNormal(TEXTURE2D_ARGS(_LargeNormal##C, sampler_LinearRepeat), _LargeNormal##C##UVParams, _LargeNormal##C##FadeParams, normCtx, frame, (float3x3)_PQSToWorld), largeSzFilter, idx); \
+            [branch] if (CBL_RampFade(cameraDist, _MidNormal##C##FadeParams) > 0.0 && CBL_NORMAL_FILTER(midSzFilter, idx)) \
+                midSum += CBL_TERM(CBL_SampleMidNormal(TEXTURE2D_ARGS(_MidNormal##C, sampler_LinearRepeat), _MidNormal##C##UVParams, _MidNormal##C##FadeParams, objNorm, objectNormal, triWeight, triSign, triUV_YZ, triUV_XZ, triUV_XY, (float3x3)_PQSToWorld, triGrad_YZ, triGrad_XZ, triGrad_XY), midSzFilter, idx); \
+            [branch] if (CBL_RampFade(cameraDist, _LargeNormal##C##FadeParams) > 0.0 && CBL_NORMAL_FILTER(largeSzFilter, idx)) \
+                largeSum += CBL_TERM(CBL_SampleLargeNormal(TEXTURE2D_ARGS(_LargeNormal##C, sampler_LinearRepeat), _LargeNormal##C##UVParams, _LargeNormal##C##FadeParams, normCtx, frame, (float3x3)_PQSToWorld), largeSzFilter, idx); \
             CBL_SAMPLE_SUBZONE_NORMALS(C, idx) \
         }
-    CBL_SAMPLE_CHANNEL_NORMALS(R, x)
-    CBL_SAMPLE_CHANNEL_NORMALS(G, y)
-    CBL_SAMPLE_CHANNEL_NORMALS(B, z)
-    CBL_SAMPLE_CHANNEL_NORMALS(A, w)
+    [branch]
+    if (normalFade < 1.0)
+    {
+        CBL_SAMPLE_CHANNEL_NORMALS(R, x)
+        CBL_SAMPLE_CHANNEL_NORMALS(G, y)
+        CBL_SAMPLE_CHANNEL_NORMALS(B, z)
+        CBL_SAMPLE_CHANNEL_NORMALS(A, w)
+    }
     #undef CBL_SAMPLE_CHANNEL_NORMALS
     #undef CBL_SAMPLE_SUBZONE_NORMALS
+    #undef CBL_NORMAL_FILTER
     #undef CBL_TERM
 
 #if defined(SUB_ZONES_ENABLED)
@@ -379,32 +481,48 @@ CBLPrepassOutput CBL_PrepassFragment(CBLPrepassVaryings i)
 
     // Height-map gradients, per biome channel weighted by hmBiomeWeight.
     CBLHeightSampleCtx hmCtx;
-    hmCtx.faceUV = float2(2.0 * uv.x, uv.y);
-    hmCtx.localUV = normLocalPos.xz * 0.5;
-    // Take derivatives before entering either the biome branch or the polar blend branch.
-    hmCtx.faceDdx = ddx(hmCtx.faceUV);
-    hmCtx.faceDdy = ddy(hmCtx.faceUV);
-    hmCtx.localDdx = ddx(hmCtx.localUV);
-    hmCtx.localDdy = ddy(hmCtx.localUV);
+    hmCtx.faceUV = uvFace;
+    hmCtx.localUV = normLocalHalf;
+    hmCtx.faceDdx = faceDdx;
+    hmCtx.faceDdy = faceDdy;
+    hmCtx.localDdx = polarDdx;
+    hmCtx.localDdy = polarDdy;
     float absY2 = absY * absY;
     hmCtx.hmNormYBlend = CBL_PolarFaceBlend(1.0 - absY * absY2 * absY2);
 
     CBLHeightAccum hm = (CBLHeightAccum)0;
+    // A skipped family stays zero, which only differs from a sampled one where its layer weight is zero.
+    // Redux: PqsRender packs which families each channel's layers can read into _CBLChannelHeightMask, and the pixel
+    // adds up the channels with biome weight. A family no such layer reads contributes diffs times zero to
+    // CBL_LayerWeight, so its height maps need not be sampled. An unset material (all zero) skips them as well.
+    bool4 heightBiomeOn = biomeWeightNorm > 0.0;
+    float4 heightMaskNone = 0.0;
+    float4 heightMask = (heightBiomeOn.x ? _CBLChannelHeightMask[0] : heightMaskNone)
+                      + (heightBiomeOn.y ? _CBLChannelHeightMask[1] : heightMaskNone)
+                      + (heightBiomeOn.z ? _CBLChannelHeightMask[2] : heightMaskNone)
+                      + (heightBiomeOn.w ? _CBLChannelHeightMask[3] : heightMaskNone);
+    bool4 heightUsed = heightMask > 0.5;
 #if defined(SUB_ZONES_ENABLED)
     #define CBL_ACCUM_HEIGHT(C, idx) \
         [branch] if (0.001 < hmBiomeWeight.idx) \
         { \
-            hm.large += hmBiomeWeight.idx * largeSzFilter.idx * CBL_SampleAndBlendHeight(TEXTURE2D_ARGS(_LargeGradience##C, sampler_LinearRepeat), _LargeHeightMapUVScales.idx, hmCtx); \
-            hm.med += hmBiomeWeight.idx * midSzFilter.idx * CBL_SampleAndBlendHeight(TEXTURE2D_ARGS(_MidGradience##C, sampler_LinearRepeat), _MediumHeightMapUVScales.idx, hmCtx); \
-            hm.sz3 += hmBiomeWeight.idx * sz3SzFilter.idx * CBL_SampleAndBlendHeight(TEXTURE2D_ARGS(_Subzone3Gradience##C, sampler_LinearRepeat), _Subzone3HeightMapUVScales.idx, hmCtx); \
-            hm.sz4 += hmBiomeWeight.idx * sz4SzFilter.idx * CBL_SampleAndBlendHeight(TEXTURE2D_ARGS(_Subzone4Gradience##C, sampler_LinearRepeat), _Subzone4HeightMapUVScales.idx, hmCtx); \
+            [branch] if (heightUsed.x && largeSzFilter.idx != 0.0) \
+                hm.large += hmBiomeWeight.idx * largeSzFilter.idx * CBL_SampleAndBlendHeight(TEXTURE2D_ARGS(_LargeGradience##C, sampler_LinearRepeat), _LargeHeightMapUVScales.idx, hmCtx); \
+            [branch] if (heightUsed.y && midSzFilter.idx != 0.0) \
+                hm.med += hmBiomeWeight.idx * midSzFilter.idx * CBL_SampleAndBlendHeight(TEXTURE2D_ARGS(_MidGradience##C, sampler_LinearRepeat), _MediumHeightMapUVScales.idx, hmCtx); \
+            [branch] if (heightUsed.z && sz3SzFilter.idx != 0.0) \
+                hm.sz3 += hmBiomeWeight.idx * sz3SzFilter.idx * CBL_SampleAndBlendHeight(TEXTURE2D_ARGS(_Subzone3Gradience##C, sampler_LinearRepeat), _Subzone3HeightMapUVScales.idx, hmCtx); \
+            [branch] if (heightUsed.w && sz4SzFilter.idx != 0.0) \
+                hm.sz4 += hmBiomeWeight.idx * sz4SzFilter.idx * CBL_SampleAndBlendHeight(TEXTURE2D_ARGS(_Subzone4Gradience##C, sampler_LinearRepeat), _Subzone4HeightMapUVScales.idx, hmCtx); \
         }
 #else
     #define CBL_ACCUM_HEIGHT(C, idx) \
         [branch] if (0.001 < hmBiomeWeight.idx) \
         { \
-            hm.large += hmBiomeWeight.idx * CBL_SampleAndBlendHeight(TEXTURE2D_ARGS(_LargeGradience##C, sampler_LinearRepeat), _LargeHeightMapUVScales.idx, hmCtx); \
-            hm.med += hmBiomeWeight.idx * CBL_SampleAndBlendHeight(TEXTURE2D_ARGS(_MidGradience##C, sampler_LinearRepeat), _MediumHeightMapUVScales.idx, hmCtx); \
+            [branch] if (heightUsed.x) \
+                hm.large += hmBiomeWeight.idx * CBL_SampleAndBlendHeight(TEXTURE2D_ARGS(_LargeGradience##C, sampler_LinearRepeat), _LargeHeightMapUVScales.idx, hmCtx); \
+            [branch] if (heightUsed.y) \
+                hm.med += hmBiomeWeight.idx * CBL_SampleAndBlendHeight(TEXTURE2D_ARGS(_MidGradience##C, sampler_LinearRepeat), _MediumHeightMapUVScales.idx, hmCtx); \
         }
 #endif
     CBL_ACCUM_HEIGHT(R, x)
@@ -418,7 +536,7 @@ CBLPrepassOutput CBL_PrepassFragment(CBLPrepassVaryings i)
     // Redux two-channel encoding (du, dv) * 0.5 + 0.5.
     diffs.large = (hm.large.xy - 0.5) * 2.0;
     diffs.mid = (hm.med.xy - 0.5) * 2.0;
-    diffs.global = (SAMPLE_TEXTURE2D(_GlobalGradienceTex, sampler_LinearRepeat, uv).xy - 0.5) * 2.0;
+    diffs.global = (SAMPLE_TEXTURE2D_GRAD(_GlobalGradienceTex, sampler_LinearRepeat, uv, uvDdx, uvDdy).xy - 0.5) * 2.0;
 #else
     diffs.large = hm.large.xy - hm.large.zw;
     diffs.mid = hm.med.xy - hm.med.zw;
@@ -440,7 +558,7 @@ CBLPrepassOutput CBL_PrepassFragment(CBLPrepassVaryings i)
 #else
     uint triangleData = 0u;
 #endif
-    CBL_ApplyDecals(diffs, blendedNorm, localPos, ddx(localPos), ddy(localPos), frame.normalWS, cameraDist, triangleData);
+    CBL_ApplyDecals(diffs, blendedNorm, localPos, localPosDdx, localPosDdy, frame.normalWS, decalFade, triangleData);
 
     bool4 biomeActive = biomeWeightNorm > 0.0;
     float height = i.uvHeight.z;
@@ -454,7 +572,7 @@ CBLPrepassOutput CBL_PrepassFragment(CBLPrepassVaryings i)
     o.tex1 = CBL_LAYERS4(1, biomeActive.y);
     o.tex2 = CBL_LAYERS4(2, biomeActive.z);
     o.tex3 = CBL_LAYERS4(3, biomeActive.w);
-    o.normal = float4(blendedNorm, 1.0);
+    o.normal = CBL_StorePrepassNormal(blendedNorm);
     return o;
 #endif
 }

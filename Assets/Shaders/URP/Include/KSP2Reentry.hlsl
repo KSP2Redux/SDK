@@ -102,29 +102,46 @@ float KSP2_SimplexNoise(float3 v)
     return 42.0 * dot(m * m, float4(dot(p0, x0), dot(p1, x1), dot(p2, x2), dot(p3, x3)));
 }
 
-// Fraction of the 8 occlusion map taps that see positionWS, for one vessel's occlusion bindings. The maps have
-// no mips, so sampling level 0 matches the implicit sample and is allowed inside the dynamic branch below.
+// Fraction of four rotated taps that see positionWS. The unified map carries normalized planar depth
+// in alpha premultiplied by coverage, while the fallback holds radial depth in red.
 float KSP2_ReentryVisibility(TEXTURE2D_PARAM(occlusionMap, occlusionSampler), KSP2ReentryOcclusionData occlusion, float3 positionWS)
 {
-    const float2 poisson[8] =
+    const float2 poisson[4] =
     {
-        float2( 0.00278527,  0.00216140), float2(-0.00109366,  0.00079070),
-        float2(-0.00232983, -0.00251180), float2(-0.00261682,  0.00130770),
-        float2( 0.00098560,  0.00083960), float2(-0.00026910, -0.00265540),
-        float2( 0.00270170, -0.00219685), float2(-0.00269148, -0.00114020),
+        float2(0.35, 1.31), float2(-1.22, 0.34),
+        float2(-0.56, -1.11), float2(1.09, -0.66),
     };
 
     float4 clip = occlusion.depthVPColumns[0] * positionWS.x + occlusion.depthVPColumns[1] * positionWS.y
         + occlusion.depthVPColumns[2] * positionWS.z + occlusion.depthVPColumns[3];
-    float2 occUV = float2(clip.x, -clip.y) / clip.w * 0.5 + 0.5;
+    bool planar = occlusion.projectionParams.w < 0;
+    float2 occUV = float2(clip.x, planar ? clip.y : -clip.y) / clip.w * 0.5 + 0.5;
+    if (any(occUV < 0) || any(occUV > 1))
+        return 1;
     float nearPlane = occlusion.projectionParams.y;
     float farPlane = occlusion.projectionParams.z;
-    float depthRef = saturate((length(occlusion.cameraPosWS - positionWS) - nearPlane) / (farPlane - nearPlane)) - 0.001;
+    float depthRef = planar ? clip.z : saturate((length(occlusion.cameraPosWS - positionWS) - nearPlane) / (farPlane - nearPlane));
+    depthRef -= 0.001;
+    float mapSize = max(1, occlusion.occlusionMapSize);
+    float2 pixel = floor(occUV * mapSize);
+    float rotate = frac(dot(pixel, float2(0.75487766, 0.56984029))) < 0.5 ? -1 : 1;
 
     float visibility = 1.0;
-    [unroll] for (int t = 0; t < 8; t++)
+    [unroll] for (int t = 0; t < 4; t++)
     {
-        visibility -= (SAMPLE_TEXTURE2D_LOD(occlusionMap, occlusionSampler, occUV + poisson[t], 0).x < depthRef) ? 0.125 : 0.0;
+        float2 offset = float2(poisson[t].x - rotate * poisson[t].y, rotate * poisson[t].x + poisson[t].y);
+        float2 tapUV = occUV + offset * (0.70710678 / mapSize);
+        if (planar)
+        {
+            float4 sampleDepth = SAMPLE_TEXTURE2D_LOD(occlusionMap, sampler_PointClamp, tapUV, 0);
+            if (sampleDepth.w < depthRef * sampleDepth.z)
+                visibility -= 0.25 * sampleDepth.z;
+        }
+        else
+        {
+            float depth = SAMPLE_TEXTURE2D_LOD(occlusionMap, occlusionSampler, tapUV, 0).x;
+            visibility -= depth < depthRef ? 0.25 : 0.0;
+        }
     }
 
     return visibility;

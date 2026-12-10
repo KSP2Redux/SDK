@@ -67,12 +67,17 @@ half4 CBL_DepthFragment(CBLDepthVaryings i) : SV_Target
     return i.positionCS.z;
 }
 
+float _PqsPackedPrepassNormal;
+
 // The forward pass shades with the prepass normal (direction of _LocalSpacePrepassTex4), so the
 // depth-normals texture uses it too, falling back to the geometric normal where it is empty.
 half4 CBL_DepthNormalsFragment(CBLDepthVaryings i) : SV_Target
 {
     CBL_DitherAlphaTest(i.positionCS.xy);
-    float3 prepassNormal = SAMPLE_TEXTURE2D_LOD(_LocalSpacePrepassTex4, sampler_LinearClamp, i.screenPos.xy / i.screenPos.z, 0).xyz;
+    float4 prepassSample = SAMPLE_TEXTURE2D_LOD(_LocalSpacePrepassTex4, sampler_PointClamp, i.screenPos.xy / i.screenPos.z, 0);
+    float3 prepassNormal = prepassSample.xyz;
+    if (_PqsPackedPrepassNormal > 0.5)
+        prepassNormal = prepassSample.w > 0.0 ? prepassNormal * 2.0 - 1.0 : 0.0;
     float3 normalWS = dot(prepassNormal, prepassNormal) > 1e-4 ? prepassNormal : i.normalWS;
     return half4(NormalizeNormalPerPixel(normalWS), 0.0);
 }

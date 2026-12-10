@@ -1,8 +1,6 @@
 // Hillaire local-space atmosphere composite (HillaireAtmosphereProfile.postShaderName).
-// URP: same name, property and math as the built-in version. PostAtmosphereRenderHook copies the camera
-// colour and draws this pass over the camera with Blitter (Blit.hlsl Vert), reading the copy as
-// _BlitTexture, at BeforeRenderingTransparents with a depth input. View rays come from the URP inverse
-// matrices instead of the BRP frustumCorners matrix.
+// PostAtmosphereRenderHook draws this with the camera colour as _BlitTexture, or a copy when it must
+// retain the camera attachment. View rays come from the URP inverse matrices instead of BRP frustum corners.
 Shader "Hidden/KSP/HillaireAtmospherePost"
 {
     Properties
@@ -11,6 +9,7 @@ Shader "Hidden/KSP/HillaireAtmospherePost"
         [HideInInspector] _AtmosphereFroxelEnabled ("Atmosphere Froxels", Float) = 0
         [HideInInspector] _HillaireSkyViewEnabled ("Sky View LUT", Float) = 0
         [HideInInspector] _SunIntensity ("Incident Sun Intensity", Float) = 1
+        [HideInInspector] _HillaireWriteWholeTarget ("Write Whole Target", Float) = 0
     }
     SubShader
     {
@@ -40,6 +39,7 @@ Shader "Hidden/KSP/HillaireAtmospherePost"
                 float _SunIntensity;
                 float _AtmosphereFroxelEnabled;
                 float _HillaireSkyViewEnabled;
+                float _HillaireWriteWholeTarget;
             CBUFFER_END
 
             float3 planet_center;
@@ -73,13 +73,25 @@ Shader "Hidden/KSP/HillaireAtmospherePost"
                 #endif
             }
 
-            // View-space point on the far plane under the pixel, so its length over the far distance scales eye
-            // depth to distance along the ray.
+            // Use the GPU projection that wrote the depth. At extreme clip ratios, rounding its _m22
+            // to float shifts the reconstructed surface by over 150 km when using _ZBufferParams instead.
+            float HillaireEyeDepth(float rawDepth)
+            {
+            #if defined(UNITY_REVERSED_Z)
+                float zClip = rawDepth;
+            #else
+                float zClip = lerp(UNITY_NEAR_CLIP_VALUE, 1.0, rawDepth);
+            #endif
+                float denom = zClip + UNITY_MATRIX_P._m22;
+                return abs(denom) < 1e-20 ? 1e20 : UNITY_MATRIX_P._m23 / denom;
+            }
+
+            // Unproject an interior depth. The far plane can give w = 0 at extreme clip ratios.
             float3 FarPlaneViewPosition(float2 uv)
             {
-                float4 farCS = ComputeClipSpacePosition(uv, UNITY_RAW_FAR_CLIP_VALUE);
-                float4 farVS = mul(UNITY_MATRIX_I_P, farCS);
-                return farVS.xyz / farVS.w;
+                float4 rayCS = ComputeClipSpacePosition(uv, 0.5);
+                float4 rayVS = mul(UNITY_MATRIX_I_P, rayCS);
+                return rayVS.xyz / rayVS.w;
             }
 
             bool HillaireSampleSky(float3 cameraKm, float3 direction, float3 sun, float tStart,
@@ -107,13 +119,14 @@ Shader "Hidden/KSP/HillaireAtmospherePost"
             {
                 // Fades the post atmosphere out as the body's scaled shell takes over, the way stock's does.
                 uint2 pixel = (uint2)input.positionCS.xy;
-                if (_Transition >= 1.0 || 1.0 - _Transition < BAYER[(pixel.y & 3) * 4 + (pixel.x & 3)])
-                {
+                bool skipsAtmosphere = _Transition >= 1.0 || 1.0 - _Transition < BAYER[(pixel.y & 3) * 4 + (pixel.x & 3)];
+                if (skipsAtmosphere && _HillaireWriteWholeTarget < 0.5)
                     discard;
-                }
 
                 float2 uv = input.texcoord;
                 float4 sceneColor = SAMPLE_TEXTURE2D_X_LOD(_BlitTexture, sampler_PointClamp, uv, 0.0);
+                if (skipsAtmosphere)
+                    return sceneColor;
                 float3 rayVS = FarPlaneViewPosition(uv);
                 float3 cameraKm = (_WorldSpaceCameraPos - planet_center * 1000.0) * 0.001;
                 float3 direction = normalize(mul((float3x3)UNITY_MATRIX_I_V, rayVS));
@@ -138,8 +151,8 @@ Shader "Hidden/KSP/HillaireAtmospherePost"
                 float sceneDistanceKm = tEnd;
                 if (hasSceneDepth)
                 {
-                    // Eye depth along the far-plane ray scales its length by depth over the far plane.
-                    sceneDistanceKm = LinearEyeDepth(rawDepth, _ZBufferParams) * length(rayVS) / -rayVS.z * 0.001;
+                    // Convert eye depth along view-space -Z to distance along the ray.
+                    sceneDistanceKm = HillaireEyeDepth(rawDepth) * length(rayVS) / -rayVS.z * 0.001;
                     tEnd = min(tEnd, sceneDistanceKm);
                 }
 
