@@ -537,6 +537,7 @@ namespace Ksp2UnityTools.Editor.PartAuthoring.Inspectors
             new("gizmo-pill-solar-incidence",  typeof(Module_SolarPanel),     () => PartAuthoringGizmoSettings.ShowSolarPanelIncidence,      v => PartAuthoringGizmoSettings.ShowSolarPanelIncidence = v),
             new("gizmo-pill-intake-direction", typeof(Module_ResourceIntake), () => PartAuthoringGizmoSettings.ShowResourceIntakeDirection,  v => PartAuthoringGizmoSettings.ShowResourceIntakeDirection = v),
             new("gizmo-pill-radiator-surface", typeof(Module_ActiveRadiator), () => PartAuthoringGizmoSettings.ShowActiveRadiatorSurface,    v => PartAuthoringGizmoSettings.ShowActiveRadiatorSurface = v),
+            new("gizmo-pill-oab-rotation",null, () => PartAuthoringGizmoSettings.ShowPlacementRotation,    v => PartAuthoringGizmoSettings.ShowPlacementRotation = v),
         };
 
         private void WireGizmoSettings()

@@ -760,7 +760,20 @@ namespace Ksp2UnityTools.Editor.PartAuthoring.Gizmos
         [DrawGizmo(GizmoType.Active | GizmoType.Selected)]
         public static void DrawPlacementRotation(CorePartData corePartData, GizmoType gizmoType)
         {
-            
+            if (!PartAuthoringGizmoSettings.ShowPlacementRotation!) return;
+            var rotation = QuaternionD.Euler(corePartData.Data.PickupRotationPointOffset);
+            var pos = corePartData.transform.position + corePartData.Data.PickUpPointOffset;
+            var forward = corePartData.transform.forward.normalized;
+            var right = corePartData.transform.right.normalized;
+            var points = new Vector3[]
+            {
+                pos - (rotation * forward),
+                pos,
+                pos + (rotation * ((right * 0.25f) - (forward * 0.25f))),
+                pos,
+                pos + (rotation * ((-right * 0.25f) - (forward * 0.25f)))
+            };
+            Handles.DrawAAPolyLine(points);
         }
     }
 }
