@@ -2,6 +2,18 @@
 #define KSP2_ATMOSPHERE_FROXEL_SAMPLING_INCLUDED
 
 #define KSP2_ATMOSPHERE_FROXEL_SIZE 32
+// A filtered sample is used only if its ray end is within this fraction of the pixel's own ray end, or within the
+// absolute tolerance in km, whichever is larger. Just below the horizon neighbouring rows end kilometres apart, and
+// their blend at the same normalized slice is far too bright. The absolute floor keeps the cache in use for a camera
+// a few metres above the ground, where float rounding in the ray end alone exceeds 2 percent.
+#define KSP2_ATMOSPHERE_FROXEL_END_TOLERANCE 0.02
+#define KSP2_ATMOSPHERE_FROXEL_END_TOLERANCE_KM 0.005
+
+// The froxel alpha: 0 for a ray that misses the atmosphere, else the ray end in km, negative when it ends on the ground.
+float AtmosphereFroxelEndCode(bool valid, bool hitsGround, float end)
+{
+    return !valid ? 0.0 : (hitsGround ? -end : end);
+}
 
 // Every ray has its own entry and exit. Starting the grid at the entry leaves no slices in vacuum.
 bool AtmosphereFroxelInterval(float3 cameraKm, float3 direction, float radius, out float start, out float end)
@@ -48,12 +60,14 @@ bool AtmosphereFroxelCoordinates(float2 uv, float distance, float start, float e
     return true;
 }
 
-bool AtmosphereSampleFroxelRadiance(float3 uvw, bool hitsGround, out float3 radiance)
+bool AtmosphereSampleFroxelRadiance(float3 uvw, bool hitsGround, float end, out float3 radiance)
 {
     float4 sampleData = _AtmosphereFroxelRadiance.SampleLevel(sampler_LinearClamp, uvw, 0.0);
-    // Do not interpolate two rays with different endpoints across a silhouette.
+    // Do not interpolate rays with different endpoints: across a silhouette the signs differ, and near the horizon
+    // the lengths do.
     radiance = sampleData.rgb;
-    return sampleData.a == (hitsGround ? -1.0 : 1.0);
+    float expected = AtmosphereFroxelEndCode(true, hitsGround, end);
+    return abs(sampleData.a - expected) <= max(KSP2_ATMOSPHERE_FROXEL_END_TOLERANCE * end, KSP2_ATMOSPHERE_FROXEL_END_TOLERANCE_KM);
 }
 
 float3 AtmosphereSampleFroxelTransmittance(float3 uvw)
@@ -71,7 +85,7 @@ bool AtmosphereSampleFroxel(float2 uv, float distance, float start, float end, b
     if (!AtmosphereFroxelCoordinates(uv, distance, start, end, uvw))
         return false;
     float3 cachedRadiance;
-    if (!AtmosphereSampleFroxelRadiance(uvw, hitsGround, cachedRadiance))
+    if (!AtmosphereSampleFroxelRadiance(uvw, hitsGround, end, cachedRadiance))
         return false;
     radiance = cachedRadiance;
     transmittance = AtmosphereSampleFroxelTransmittance(uvw);
