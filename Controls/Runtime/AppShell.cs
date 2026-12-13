@@ -33,7 +33,6 @@ namespace UitkForKsp2.Controls
         private string _iconAddress = string.Empty;
         private Texture2D _iconTexture;
         private Sprite _iconSprite;
-        private StyleBackground? _pendingIcon;
         private bool _uppercaseTitle = true;
         private bool _showCloseButton = true;
         private AppShellTitleSpacing _titleSpacing = AppShellTitleSpacing.Normal;
@@ -73,8 +72,9 @@ namespace UitkForKsp2.Controls
             UpdateTitleClasses();
             UpdateIcon();
 
-            RegisterCallback<DetachFromPanelEvent>(_ => ReleaseIconHandle());
-            RegisterCallback<AttachToPanelEvent>(_ => ReapplyIcon());
+            // A cloned template may never be attached. Borrow its addressed icon only while visible to a panel.
+            _icon.RegisterCallback<DetachFromPanelEvent>(_ => ReleaseIconHandle());
+            _icon.RegisterCallback<AttachToPanelEvent>(_ => UpdateIcon());
         }
 
         public event Action CloseClicked;
@@ -258,7 +258,9 @@ namespace UitkForKsp2.Controls
         private void UpdateIcon()
         {
             ReleaseIconHandle();
-            _pendingIcon = null;
+            if (_icon.panel == null)
+                return;
+
             _icon.style.display = DisplayStyle.None;
             _icon.style.backgroundImage = StyleKeyword.Null;
 
@@ -285,6 +287,9 @@ namespace UitkForKsp2.Controls
 
         private void OnIconLoaded(AsyncOperationHandle<UnityEngine.Object> handle)
         {
+            if (_iconLoadHandle is not { } current || !current.Equals(handle) || _icon.panel == null)
+                return;
+
             if (handle.Status != AsyncOperationStatus.Succeeded || handle.Result == null)
             {
                 Debug.LogError($"Failed to load AppShell icon from address '{_iconAddress}': {handle.OperationException}");
@@ -313,26 +318,6 @@ namespace UitkForKsp2.Controls
 
         private void ApplyIconBackground(StyleBackground background)
         {
-            // The icon load can complete (via Addressables' deferred LateUpdate) after the window has been hidden or
-            // destroyed, leaving _icon detached or its native data released. Cache the icon and only set the style
-            // while attached; ReapplyIcon restores it if/when the element re-attaches.
-            _pendingIcon = background;
-            if (_icon is not { panel: not null })
-            {
-                return;
-            }
-
-            _icon.style.backgroundImage = background;
-            _icon.style.display = DisplayStyle.Flex;
-        }
-
-        private void ReapplyIcon()
-        {
-            if (_pendingIcon is not { } background || _icon == null)
-            {
-                return;
-            }
-
             _icon.style.backgroundImage = background;
             _icon.style.display = DisplayStyle.Flex;
         }
@@ -346,6 +331,7 @@ namespace UitkForKsp2.Controls
 
             if (handle.IsValid())
             {
+                handle.Completed -= OnIconLoaded;
                 Addressables.Release(handle);
             }
 
