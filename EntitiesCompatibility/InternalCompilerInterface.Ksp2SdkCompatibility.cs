@@ -1,4 +1,4 @@
-#if UNITY_EDITOR && ENABLE_UNITY_COLLECTIONS_CHECKS
+#if UNITY_EDITOR && ENABLE_UNITY_COLLECTIONS_CHECKS && !UNITY_7000_0_OR_NEWER
 using System;
 using System.Runtime.CompilerServices;
 using Unity.Collections.LowLevel.Unsafe;
