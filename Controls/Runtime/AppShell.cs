@@ -261,9 +261,6 @@ namespace UitkForKsp2.Controls
             if (_icon.panel == null)
                 return;
 
-            _icon.style.display = DisplayStyle.None;
-            _icon.style.backgroundImage = StyleKeyword.Null;
-
             if (_iconTexture != null)
             {
                 SetIconBackground(_iconTexture);
@@ -292,7 +289,9 @@ namespace UitkForKsp2.Controls
 
             if (handle.Status != AsyncOperationStatus.Succeeded || handle.Result == null)
             {
-                Debug.LogError($"Failed to load AppShell icon from address '{_iconAddress}': {handle.OperationException}");
+                Exception error = handle.OperationException;
+                ReleaseIconHandle();
+                Debug.LogError($"Failed to load AppShell icon from address '{_iconAddress}': {error}");
                 return;
             }
 
@@ -305,8 +304,10 @@ namespace UitkForKsp2.Controls
                     SetIconBackground(sprite);
                     break;
                 default:
+                    string typeName = handle.Result.GetType().Name;
+                    ReleaseIconHandle();
                     Debug.LogError(
-                        $"AppShell icon address '{_iconAddress}' resolved to unsupported asset type '{handle.Result.GetType().Name}'"
+                        $"AppShell icon address '{_iconAddress}' resolved to unsupported asset type '{typeName}'"
                     );
                     break;
             }
@@ -324,6 +325,8 @@ namespace UitkForKsp2.Controls
 
         private void ReleaseIconHandle()
         {
+            _icon.style.display = DisplayStyle.None;
+            _icon.style.backgroundImage = StyleKeyword.Null;
             if (_iconLoadHandle is not { } handle)
             {
                 return;
