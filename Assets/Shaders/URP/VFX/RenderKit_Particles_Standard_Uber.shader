@@ -170,6 +170,7 @@ Shader "RenderKit/Particles/Standard Uber"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
             #include "Packages/ksp2redux.sdk/Assets/Shaders/URP/Include/KSP2LegacyLights.hlsl"
             #include "Packages/ksp2redux.sdk/Assets/Shaders/URP/Include/KSP2Eclipse.hlsl"
+            #include "Packages/ksp2redux.sdk/Assets/Shaders/URP/Include/KSP2LightingCompatibility.hlsl"
             #if defined(_FADING_ON)
                 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareDepthTexture.hlsl"
             #endif
@@ -378,7 +379,7 @@ Shader "RenderKit/Particles/Standard Uber"
                 float3 diffColor = albedo.rgb * oneMinusReflectivity;
 
                 // Ambient: SH, desaturated toward its luminance by _DiffuseSaturation.
-                float3 ambient = max(SampleSH(N), 0.0);
+                float3 ambient = max(KSP2_LegacyDiffuseSH(SampleSH(N)), 0.0);
                 float ambientLum = dot(ambient, float3(0.2126729, 0.7151522, 0.0721750));
                 float3 giDiffuse = lerp(ambientLum.xxx, ambient, _DiffuseSaturation);
 

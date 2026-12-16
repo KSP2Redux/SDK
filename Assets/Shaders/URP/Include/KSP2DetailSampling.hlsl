@@ -17,6 +17,7 @@
 
 // SHEvalLinearL0L1 for CBL_AmbientSH. Its own guard keeps a second include harmless.
 #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/EntityLighting.hlsl"
+#include "KSP2LightingCompatibility.hlsl"
 
 // Linear ramp from p.z to p.w over [p.x, p.x + p.y].
 float CBL_RampFade(float t, float4 p)
@@ -494,7 +495,7 @@ float2 CBL_ResampleOpacity(float normDist, float4 rangesNeg, float4 rangesPos, f
 // without the light probe proxy volume path).
 float3 CBL_AmbientSH(float3 normalWS, float3 shL2)
 {
-    return max(SHEvalLinearL0L1(normalWS, unity_SHAr, unity_SHAg, unity_SHAb) + shL2, 0.0);
+    return max(KSP2_LegacyDiffuseSH(SHEvalLinearL0L1(normalWS, unity_SHAr, unity_SHAg, unity_SHAb) + shL2), 0.0);
 }
 
 #endif

@@ -29,6 +29,7 @@
 #include "KSP2Eclipse.hlsl"
 #include "KSP2LocalSunTint.hlsl"
 #include "KSP2TerrainShadow.hlsl"
+#include "Packages/ksp2redux.sdk/Assets/Shaders/URP/Include/KSP2LightingCompatibility.hlsl"
 
 // ---------------------------------------------------------------------------
 // Global KSP2 environment state (set from C#, never per material)
@@ -283,13 +284,14 @@ void KSP2_IndirectLightingEclipsed(float3 positionWS, float3 N, float3 V, KSP2Su
     {
         ambientSH = SHEvalLinearL0L1(N, _KSP2AmbientSHAr, _KSP2AmbientSHAg, _KSP2AmbientSHAb)
                   + SHEvalLinearL2(N, _KSP2AmbientSHBr, _KSP2AmbientSHBg, _KSP2AmbientSHBb, _KSP2AmbientSHC);
+        ambientSH = KSP2_LegacyDiffuseSH(ambientSH);
 #ifdef UNITY_COLORSPACE_GAMMA
         ambientSH = LinearToSRGB(ambientSH);
 #endif
     }
     else
     {
-        ambientSH = SampleSH(N);
+        ambientSH = KSP2_LegacyDiffuseSH(SampleSH(N));
     }
     float3 ambient = _DiffuseAmbientIntensity * (KSP2_SphericalGaussianAmbient(N) + ambientSH);
     float3 diffuseCube = KSP2_SampleDiffuseEnvironment(N, positionWS, normalizedScreenSpaceUV);
