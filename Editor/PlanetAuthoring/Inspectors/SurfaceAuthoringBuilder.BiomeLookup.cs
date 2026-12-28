@@ -1,4 +1,5 @@
 using KSP.Rendering.Planets;
+using Ksp2UnityTools.Editor.PlanetAuthoring.Authoring;
 using Ksp2UnityTools.Editor.PlanetAuthoring.Biomes;
 using UnityEditor;
 using UnityEditor.UIElements;
@@ -12,9 +13,7 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Inspectors
         // ===================== Biome lookup bake =====================
 
         /// <summary>
-        /// Builds the foldout that lets the artist map each <c>_BiomeMaskTex</c> channel (and
-        /// optionally each biome+subzone pair) to a <see cref="PQSData.KSP2BiomeType" />, then
-        /// bake the resulting hash table via <see cref="BiomeLookupBaker" />.
+        /// Builds the foldout for baking a direct biome grid or terrain-mask channel mappings.
         /// </summary>
         /// <remarks>
         /// Replaces the deleted BiomeLookupUtility flow. The 4x4 subzone matrix is rendered only
@@ -39,6 +38,22 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Inspectors
             }
 
             bool subzonesOn = material.IsKeywordEnabled("SUB_ZONES_ENABLED");
+            var gridProperty = pqsDataAuthoringSO.FindProperty(nameof(PQSDataAuthoring.BiomeLookupSource));
+            var gridField = new PropertyField(gridProperty, "Biome grid")
+            {
+                tooltip = "When assigned, the 4096 by 4096 R16 grid supplies the biome type and palette index directly. Clear it to use the channel mappings.",
+            };
+            gridField.BindProperty(gridProperty);
+            foldout.Add(gridField);
+
+            var targetProperty = pqsDataAuthoringSO.FindProperty(nameof(PQSDataAuthoring.BiomeLookupBakeTarget));
+            var targetField = new PropertyField(targetProperty, "Existing lookup target")
+            {
+                tooltip = "Optional for a biome grid. The target must be the lookup table already assigned to this body.",
+            };
+            targetField.BindProperty(targetProperty);
+            foldout.Add(targetField);
+
             foldout.Add(BuildChannelMappingGrid(pqsDataAuthoringSO));
             if (subzonesOn)
                 foldout.Add(BuildSubzoneMappingGrid(pqsDataAuthoringSO));

@@ -1,3 +1,6 @@
+using System;
+using UnityEditor.PackageManager;
+
 namespace Ksp2UnityTools.Editor
 {
     /// <summary>
@@ -6,9 +9,14 @@ namespace Ksp2UnityTools.Editor
     public static class SDKConfiguration
     {
         /// <summary>
-        /// Root path of the Redux SDK package, the same in the Redux project and in mod projects.
+        /// Unity asset path of the Redux SDK package in both the Redux project and mod projects.
         /// </summary>
         public const string BasePath = "Packages/ksp2redux.sdk";
+
+        // Registry and local packages can live outside the project's Packages directory.
+        internal static string PackageRoot =>
+            PackageInfo.FindForAssetPath($"{BasePath}/package.json")?.resolvedPath
+            ?? throw new InvalidOperationException($"The Redux SDK package was not resolved at '{BasePath}'.");
 
 #if REDUX
         /// <summary>

@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Globalization;
 using Ksp2UnityTools.Editor.PlanetAuthoring.Authoring;
 using Ksp2UnityTools.Editor.PlanetAuthoring.Scatter;
 using KSP.Rendering.Planets;
@@ -18,6 +19,8 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Inspectors
     /// </remarks>
     public static class Texture2DArrayPacker
     {
+        private const string SMALL_TILES_FINGERPRINT_PREFIX = "v2:";
+
         /// <summary>
         /// Material property and subasset name for the per-biome subzone normal Texture2DArray.
         /// </summary>
@@ -90,14 +93,11 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Inspectors
         }
 
         /// <summary>
-        /// Repacks the 8 per-biome subzone normal textures into a Texture2DArray subasset on <paramref name="pqsData" /> and pushes the array reference and slice indices to <paramref name="surfaceMaterial" />.
+        /// Repacks the per-biome subzone normal textures into a shared array and writes its slice indices to the surface material.
         /// </summary>
         /// <remarks>
-        /// The 8 sources cover tier 3 (4 textures) and tier 4 (4 textures). Both tiers share a
-        /// single <c>_SubZonesNormalTextureArray</c> on the material, with per-tier slice indices
-        /// written into separate <c>_Subzone3NormalIndices</c> and <c>_Subzone4NormalIndices</c>
-        /// vectors. Compact-packs only the assigned slots. Unassigned slots map to slice index -1,
-        /// which the shader treats as "no tier-3/4 normal for this biome".
+        /// All four tiers share <c>_SubZonesNormalTextureArray</c>. Unassigned slots map to slice
+        /// index -1. A standalone array can be replaced after its active slots have source textures.
         /// </remarks>
         /// <param name="pqsData">The <see cref="PQSData" /> hosting the source textures and the array subasset.</param>
         /// <param name="surfaceMaterial">The surface material that receives the packed array reference and slice indices.</param>
@@ -111,16 +111,30 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Inspectors
             if (authoring == null)
                 return PackResult.Fail("Could not resolve PQSData authoring sidecar.");
 
-            var sources = new Texture2D[8];
-            for (var i = 0; i < 4; i++)
-                sources[i] = (authoring.subzone3Normals != null && i < authoring.subzone3Normals.Length) ? authoring.subzone3Normals[i] : null;
-            for (var i = 0; i < 4; i++)
-                sources[4 + i] = (authoring.subzone4Normals != null && i < authoring.subzone4Normals.Length) ? authoring.subzone4Normals[i] : null;
-
-            if (AllNull(sources))
+            Texture2D[] sources = CollectSubzoneNormalSources(authoring);
+            var current = surfaceMaterial.GetTexture(SubzoneNormalsArrayName) as Texture2DArray;
+            bool usesOwnedArray = current != null && current == FindArraySubasset(pqsData, SubzoneNormalsArrayName);
+            if (AllNull(sources) && !usesOwnedArray)
                 return PackResult.Ok();
 
-            var packResult = PackIntoArray(pqsData, SubzoneNormalsArrayName, sources, out var indices);
+            if (current != null && !usesOwnedArray)
+            {
+                for (int tier = 0; tier < 4; tier++)
+                {
+                    string property = $"_Subzone{tier + 1}NormalIndices";
+                    if (!surfaceMaterial.HasProperty(property))
+                        continue;
+
+                    Vector4 previous = surfaceMaterial.GetVector(property);
+                    for (int biome = 0; biome < 4; biome++)
+                    {
+                        if (previous[biome] >= 0 && sources[tier * 4 + biome] == null)
+                            return PackResult.Fail($"Bind the existing tier {tier + 1} normal for biome {PlanetAuthoringNaming.BiomeChannels[biome]} before repacking.");
+                    }
+                }
+            }
+
+            var packResult = PackIntoArray(pqsData, SubzoneNormalsArrayName, sources, out var indices, current);
             if (!packResult.Success) return packResult;
 
             Undo.RecordObject(surfaceMaterial, "Repack subzone normals");
@@ -128,17 +142,36 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Inspectors
                 SubzoneNormalsArrayName,
                 FindArraySubasset(pqsData, SubzoneNormalsArrayName)
             );
-            surfaceMaterial.SetVector(
-                "_Subzone3NormalIndices",
-                new Vector4(indices[0], indices[1], indices[2], indices[3])
-            );
-            surfaceMaterial.SetVector(
-                "_Subzone4NormalIndices",
-                new Vector4(indices[4], indices[5], indices[6], indices[7])
-            );
+            for (int tier = 0; tier < 4; tier++)
+            {
+                string property = $"_Subzone{tier + 1}NormalIndices";
+                if (!surfaceMaterial.HasProperty(property))
+                    continue;
+
+                int start = tier * 4;
+                surfaceMaterial.SetVector(property,
+                    new Vector4(indices[start], indices[start + 1], indices[start + 2], indices[start + 3]));
+            }
 
             EditorUtility.SetDirty(surfaceMaterial);
             return PackResult.Ok();
+        }
+
+        internal static Texture2D[] CollectSubzoneNormalSources(PQSDataAuthoring authoring)
+        {
+            var sources = new Texture2D[16];
+            Texture2D[][] tiers = {
+                authoring.subzone1Normals, authoring.subzone2Normals, authoring.subzone3Normals, authoring.subzone4Normals,
+            };
+            for (int tier = 0; tier < tiers.Length; tier++)
+            {
+                Texture2D[] normals = tiers[tier];
+                if (normals == null)
+                    continue;
+
+                System.Array.Copy(normals, 0, sources, tier * 4, System.Math.Min(4, normals.Length));
+            }
+            return sources;
         }
 
         /// <summary>
@@ -148,10 +181,9 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Inspectors
         /// The three subassets are <c>_SmallAlbedoArray</c>, <c>_SmallNormalArray</c>, and
         /// <c>_SmallMetalArray</c>. The per-biome slice indices are written into the
         /// <c>_SmallBiomeR/G/B/A</c> material vectors. Cells use shared slice indices across
-        /// the three arrays. A cell is active only when all three sources (albedo, normal, metal)
-        /// are assigned. Mixed states such as albedo without normal fail with an actionable error
-        /// so the artist can either fill the missing slot or clear the cell. Inactive cells get
-        /// slice index -1.
+        /// the assigned arrays. Active cells require albedo and normal sources. When any cell
+        /// supplies metal, every active cell must also supply metal. Cells that already share a
+        /// slice keep sharing it while they use the same sources. Inactive cells get slice index -1.
         /// </remarks>
         /// <param name="pqsData">The <see cref="PQSData" /> hosting the source tile arrays and the array subassets.</param>
         /// <param name="surfaceMaterial">The surface material that receives the packed array references and per-biome slice indices.</param>
@@ -176,45 +208,55 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Inspectors
                 metalSources[i] = slot?.EffectiveMetallicTexture;
             }
 
+            bool usesMetal = !AllNull(metalSources);
             for (var cell = 0; cell < 16; cell++)
             {
-                var hasAlbedo = albedoSources[cell] != null;
-                var hasNormal = normalSources[cell] != null;
-                var hasMetal = metalSources[cell] != null;
-                var assignedCount = (hasAlbedo ? 1 : 0) + (hasNormal ? 1 : 0) + (hasMetal ? 1 : 0);
-                if (assignedCount > 0 && assignedCount < 3)
-                {
-                    var biome = PlanetAuthoringNaming.BiomeChannels[cell / 4];
-                    var layer = (cell % 4) + 1;
-                    var missing = new List<string>();
-                    if (!hasAlbedo) missing.Add("albedo");
-                    if (!hasNormal) missing.Add("normal");
-                    if (!hasMetal) missing.Add("metal");
-                    return PackResult.Fail(
-                        $"Cell (Biome {biome}, Layer {layer}) is missing {string.Join(" + ", missing)}. " +
-                        "Fill all three tile slots (albedo, normal, metal) or clear the cell entirely. " +
-                        "Mixed assignments are not supported because the shader uses the same slice " +
-                        "index across the three arrays."
-                    );
-                }
+                bool hasAlbedo = albedoSources[cell] != null;
+                bool hasNormal = normalSources[cell] != null;
+                bool hasMetal = metalSources[cell] != null;
+                if ((!hasAlbedo && !hasNormal && !hasMetal) || (hasAlbedo && hasNormal && (!usesMetal || hasMetal)))
+                    continue;
+
+                string biome = PlanetAuthoringNaming.BiomeChannels[cell / 4];
+                int layer = cell % 4 + 1;
+                var missing = new List<string>();
+                if (!hasAlbedo)
+                    missing.Add("albedo");
+                if (!hasNormal)
+                    missing.Add("normal");
+                if (usesMetal && !hasMetal)
+                    missing.Add("metal");
+                return PackResult.Fail(
+                    $"Cell (Biome {biome}, Layer {layer}) is missing {string.Join(" + ", missing)}. " +
+                    "Assign albedo and normal to each active cell. If the body uses metal, assign it to every active cell."
+                );
             }
 
             if (AllNull(albedoSources) && AllNull(normalSources) && AllNull(metalSources))
                 return PackResult.Ok();
 
-            var albedoResult = PackIntoArray(pqsData, SmallAlbedoArrayName, albedoSources, out var albedoIndices);
+            // Scatter rules refer to slices. Keep cells that still share their original tile
+            // together, then remap rules after the retained slices have been compacted.
+            ScatterStratumLookup.TryReadChannelSliceIndices(surfaceMaterial, out Vector4[] previousSliceIndices);
+            int[] sharedCells = FindSharedCells(previousSliceIndices, albedoSources, normalSources, metalSources);
+
+            var albedoResult = PackIntoArray(pqsData, SmallAlbedoArrayName, albedoSources, out var albedoIndices,
+                surfaceMaterial.GetTexture(SmallAlbedoArrayName) as Texture2DArray);
             if (!albedoResult.Success) return albedoResult;
 
-            var normalResult = PackIntoArray(pqsData, SmallNormalArrayName, normalSources, out _);
+            var normalResult = PackIntoArray(pqsData, SmallNormalArrayName, normalSources, out _,
+                surfaceMaterial.GetTexture(SmallNormalArrayName) as Texture2DArray);
             if (!normalResult.Success) return normalResult;
 
-            var metalResult = PackIntoArray(pqsData, SmallMetalArrayName, metalSources, out _);
+            var metalResult = PackIntoArray(pqsData, SmallMetalArrayName, metalSources, out _,
+                surfaceMaterial.GetTexture(SmallMetalArrayName) as Texture2DArray);
             if (!metalResult.Success) return metalResult;
 
-            // Captured before the vectors are overwritten. Scatter rules store slice indices, and a
-            // repack renumbers them, so without the old map every rule on this body silently starts
-            // naming a different stratum. Null on a first pack, where there is nothing to remap.
-            ScatterStratumLookup.TryReadChannelSliceIndices(surfaceMaterial, out Vector4[] previousSliceIndices);
+            for (var cell = 0; cell < sharedCells.Length; cell++)
+            {
+                if (sharedCells[cell] >= 0)
+                    albedoIndices[cell] = albedoIndices[sharedCells[cell]];
+            }
 
             // One undo group across the material write and the rule remap below. Left as two, undoing
             // a repack takes several presses and the state in between pairs the new slice numbering
@@ -241,11 +283,41 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Inspectors
             ScatterRuleRemap.Apply(pqsData, previousSliceIndices, updatedSliceIndices);
             ScatterStratumLookup.NotifyStrataChanged();
 
-            authoring.LastSmallTilesPackFingerprint = ComputeSmallTilesFingerprint(authoring);
+            authoring.LastSmallTilesPackFingerprint = SMALL_TILES_FINGERPRINT_PREFIX + ComputeSmallTilesFingerprint(authoring);
             EditorUtility.SetDirty(authoring);
 
             Undo.CollapseUndoOperations(undoGroup);
             return PackResult.Ok();
+        }
+
+        private static int[] FindSharedCells(
+            Vector4[] previousSlices, Texture2D[] albedo, Texture2D[] normal, Texture2D[] metal)
+        {
+            var sharedCells = new int[albedo.Length];
+            for (var cell = 0; cell < sharedCells.Length; cell++)
+            {
+                sharedCells[cell] = -1;
+                if (previousSlices == null || albedo[cell] == null)
+                    continue;
+
+                float slice = previousSlices[cell / 4][cell % 4];
+                if (slice < 0)
+                    continue;
+
+                for (var candidate = 0; candidate < cell; candidate++)
+                {
+                    if (previousSlices[candidate / 4][candidate % 4] != slice || albedo[candidate] != albedo[cell]
+                        || normal[candidate] != normal[cell] || metal[candidate] != metal[cell])
+                        continue;
+
+                    sharedCells[cell] = candidate;
+                    albedo[cell] = null;
+                    normal[cell] = null;
+                    metal[cell] = null;
+                    break;
+                }
+            }
+            return sharedCells;
         }
 
         /// <summary>
@@ -253,22 +325,38 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Inspectors
         /// </summary>
         /// <param name="authoring">The PQSData authoring sidecar whose small-tile slots are hashed.</param>
         /// <returns>The hex form of the <see cref="Hash128" /> over the slot inputs.</returns>
-        public static string ComputeSmallTilesFingerprint(PQSDataAuthoring authoring)
+        public static string ComputeSmallTilesFingerprint(PQSDataAuthoring authoring) =>
+            ComputeSmallTilesFingerprint(authoring, useLegacyTimestamps: false);
+
+        internal static bool IsSmallTilesPackCurrent(PQSDataAuthoring authoring)
+        {
+            string saved = authoring.LastSmallTilesPackFingerprint;
+            if (string.IsNullOrEmpty(saved))
+                return false;
+
+            if (saved.StartsWith(SMALL_TILES_FINGERPRINT_PREFIX, System.StringComparison.Ordinal))
+                return saved == SMALL_TILES_FINGERPRINT_PREFIX + ComputeSmallTilesFingerprint(authoring);
+
+            // Existing sidecars keep their original validation until their next successful repack.
+            return saved == ComputeSmallTilesFingerprint(authoring, useLegacyTimestamps: true);
+        }
+
+        private static string ComputeSmallTilesFingerprint(PQSDataAuthoring authoring, bool useLegacyTimestamps)
         {
             var hash = new Hash128();
-            if (authoring?.smallLayerSlots == null)
+            if (authoring == null || authoring.smallLayerSlots == null)
                 return hash.ToString();
             for (var i = 0; i < authoring.smallLayerSlots.Length; i++)
             {
                 hash.Append(i);
-                AppendTextureHash(ref hash, authoring.smallLayerSlots[i]?.EffectiveAlbedoTexture);
-                AppendTextureHash(ref hash, authoring.smallLayerSlots[i]?.EffectiveNormalTexture);
-                AppendTextureHash(ref hash, authoring.smallLayerSlots[i]?.EffectiveMetallicTexture);
+                AppendTextureHash(ref hash, authoring.smallLayerSlots[i]?.EffectiveAlbedoTexture, useLegacyTimestamps);
+                AppendTextureHash(ref hash, authoring.smallLayerSlots[i]?.EffectiveNormalTexture, useLegacyTimestamps);
+                AppendTextureHash(ref hash, authoring.smallLayerSlots[i]?.EffectiveMetallicTexture, useLegacyTimestamps);
             }
             return hash.ToString();
         }
 
-        private static void AppendTextureHash(ref Hash128 hash, Texture2D tex)
+        private static void AppendTextureHash(ref Hash128 hash, Texture2D tex, bool useLegacyTimestamps)
         {
             if (tex == null)
             {
@@ -276,10 +364,26 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Inspectors
                 return;
             }
             var path = AssetDatabase.GetAssetPath(tex);
-            hash.Append(AssetDatabase.AssetPathToGUID(path));
-            var importer = !string.IsNullOrEmpty(path) ? AssetImporter.GetAtPath(path) : null;
-            if (importer != null)
-                hash.Append((float)importer.assetTimeStamp);
+            if (useLegacyTimestamps)
+            {
+                hash.Append(AssetDatabase.AssetPathToGUID(path));
+                var importer = !string.IsNullOrEmpty(path) ? AssetImporter.GetAtPath(path) : null;
+                if (importer != null)
+                    hash.Append((float)importer.assetTimeStamp);
+                return;
+            }
+            if (string.IsNullOrEmpty(path))
+            {
+                hash.Append(tex.imageContentsHash.ToString());
+                return;
+            }
+
+            if (AssetDatabase.TryGetGUIDAndLocalFileIdentifier(tex, out string guid, out long localId))
+            {
+                hash.Append(guid);
+                hash.Append(localId.ToString(CultureInfo.InvariantCulture));
+            }
+            hash.Append(AssetDatabase.GetAssetDependencyHash(path).ToString());
         }
 
         // Packs sources into the named Texture2DArray subasset of pqsData, compact-packing only
@@ -289,7 +393,8 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Inspectors
             PQSData pqsData,
             string arrayName,
             Texture2D[] sources,
-            out int[] indices
+            out int[] indices,
+            Texture2DArray sampler = null
         )
         {
             indices = new int[sources.Length];
@@ -310,7 +415,7 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Inspectors
             var validation = ValidateSourceConsistency(assigned, arrayName, out var width, out var height, out var format, out var mipCount);
             if (!validation.Success) return validation;
 
-            var array = PrepareArray(pqsData, arrayName, width, height, assigned.Count, format, mipCount);
+            var array = PrepareArray(pqsData, arrayName, width, height, assigned.Count, format, mipCount, sampler);
             CopySlicesIntoArray(array, assigned, indices);
 
             EditorUtility.SetDirty(array);
@@ -378,7 +483,8 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Inspectors
             int height,
             int sliceCount,
             GraphicsFormat format,
-            int mipCount
+            int mipCount,
+            Texture2DArray sampler
         )
         {
             var array = FindArraySubasset(pqsData, arrayName);
@@ -392,19 +498,21 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Inspectors
             if (canReuse)
                 return array;
 
-            if (array != null)
-                Object.DestroyImmediate(array, true);
-
             var flags = mipCount > 1 ? TextureCreationFlags.MipChain : TextureCreationFlags.None;
-            array = new Texture2DArray(width, height, sliceCount, format, flags, mipCount)
+            var replacement = new Texture2DArray(width, height, sliceCount, format, flags, mipCount)
             {
                 name = arrayName,
-                wrapMode = ArrayWrapMode,
-                filterMode = ArrayFilterMode,
-                anisoLevel = ArrayAnisoLevel,
+                wrapModeU = sampler != null ? sampler.wrapModeU : ArrayWrapMode,
+                wrapModeV = sampler != null ? sampler.wrapModeV : ArrayWrapMode,
+                wrapModeW = sampler != null ? sampler.wrapModeW : ArrayWrapMode,
+                filterMode = sampler != null ? sampler.filterMode : ArrayFilterMode,
+                anisoLevel = sampler != null ? sampler.anisoLevel : ArrayAnisoLevel,
+                mipMapBias = sampler != null ? sampler.mipMapBias : 0,
             };
-            AssetDatabase.AddObjectToAsset(array, pqsData);
-            return array;
+            AssetDatabase.AddObjectToAsset(replacement, pqsData);
+            if (array != null)
+                Object.DestroyImmediate(array, true);
+            return replacement;
         }
 
         private static void CopySlicesIntoArray(

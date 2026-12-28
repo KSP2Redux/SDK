@@ -34,7 +34,7 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Scatter
         /// <param name="oldSlice">The slice the rule holds now.</param>
         /// <param name="oldChannels">Per-biome slice indices from before the repack.</param>
         /// <param name="newChannels">Per-biome slice indices from after it.</param>
-        /// <returns>The remapped slice, or -1 when the rule's cell no longer has one.</returns>
+        /// <returns>The first surviving remapped slice, or -1 when none of the original cells still has one.</returns>
         public static int RemapSlice(int oldSlice, Vector4[] oldChannels, Vector4[] newChannels)
         {
             if (oldSlice < 0 || oldChannels == null || newChannels == null)
@@ -52,7 +52,8 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Scatter
                         continue;
 
                     int updated = Mathf.RoundToInt(newChannels[channel][layer]);
-                    return updated < 0 ? -1 : updated;
+                    if (updated >= 0)
+                        return updated;
                 }
             }
 

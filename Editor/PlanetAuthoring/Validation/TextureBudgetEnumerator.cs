@@ -153,7 +153,7 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Validation
             AddSmallTileSources(pqsData, Texture2DArrayPacker.SmallAlbedoArrayName, "Small biome tiles (albedo)", CollectAlbedoSources(authoring));
             AddSmallTileSources(pqsData, Texture2DArrayPacker.SmallNormalArrayName, "Small biome tiles (normal)", CollectNormalSources(authoring));
             AddSmallTileSources(pqsData, Texture2DArrayPacker.SmallMetalArrayName, "Small biome tiles (metal)", CollectMetalSources(authoring));
-            AddSubzoneNormalSources(pqsData, Texture2DArrayPacker.SubzoneNormalsArrayName, "Subzone normals", CollectSubzoneNormalSources(authoring));
+            AddSubzoneNormalSources(pqsData, Texture2DArrayPacker.SubzoneNormalsArrayName, "Subzone normals", Texture2DArrayPacker.CollectSubzoneNormalSources(authoring));
         }
 
         private void AddSmallTileSources(PQSData pqsData, string arrayName, string category, Texture2D[] sources)
@@ -232,16 +232,6 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Validation
             var arr = new Texture2D[16];
             for (int i = 0; i < 16; i++)
                 arr[i] = (a.smallLayerSlots != null && i < a.smallLayerSlots.Length) ? a.smallLayerSlots[i]?.EffectiveMetallicTexture : null;
-            return arr;
-        }
-
-        private static Texture2D[] CollectSubzoneNormalSources(PQSDataAuthoring a)
-        {
-            var arr = new Texture2D[8];
-            for (int i = 0; i < 4; i++)
-                arr[i] = (a.subzone3Normals != null && i < a.subzone3Normals.Length) ? a.subzone3Normals[i] : null;
-            for (int i = 0; i < 4; i++)
-                arr[4 + i] = (a.subzone4Normals != null && i < a.subzone4Normals.Length) ? a.subzone4Normals[i] : null;
             return arr;
         }
 

@@ -43,6 +43,7 @@ namespace Ksp2UnityTools.Editor
             PackageHelper.GetFileNameHash("Assembly-CSharp-firstpass")
         };
         private static readonly string[] ScriptReferencingExtensions = { ".prefab", ".unity", ".asset" };
+        private static readonly byte[] UnityYamlHeader = { (byte)'%', (byte)'Y', (byte)'A', (byte)'M', (byte)'L' };
 
         /// <summary>
         /// The SDK's settings for this project.
@@ -73,15 +74,18 @@ namespace Ksp2UnityTools.Editor
             if (ResolveBootKspScenePath() == null)
             {
                 File.Copy(
-                    SDKConfiguration.BasePath + "/Assets/Scenes/boot-ksp.unity",
+                    Path.Combine(SDKConfiguration.PackageRoot, "Assets", "Scenes", "boot-ksp.unity"),
                     PreferredBootKspScenePath
                 );
             }
 
             if (!File.Exists("Assets/ImportKsp2ToEditor.asset"))
             {
+                string importPipeline = Redux.ReduxAssets.IsSourceOnly
+                    ? "ImportSourcePlayerToEditor.asset"
+                    : "ImportKsp2ToEditor.asset";
                 File.Copy(
-                    SDKConfiguration.BasePath + "/ImportKsp2ToEditor.asset",
+                    Path.Combine(SDKConfiguration.PackageRoot, importPipeline),
                     "Assets/ImportKsp2ToEditor.asset"
                 );
             }
@@ -147,15 +151,16 @@ namespace Ksp2UnityTools.Editor
             if (SessionState.GetBool(LegacyScriptsRetargetedKey, false))
                 return;
 
-            SessionState.SetBool(LegacyScriptsRetargetedKey, true);
-
             var retargetedPaths = new List<string>();
             foreach (string path in Directory.EnumerateFiles("Assets", "*", SearchOption.AllDirectories))
             {
                 if (!ScriptReferencingExtensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase))
                     continue;
 
-                string yaml = File.ReadAllText(path);
+                string yaml = ReadUnityYaml(path);
+                if (yaml == null)
+                    continue;
+
                 string retargetedYaml = RetargetLegacyScriptGuids(yaml);
                 if (retargetedYaml == yaml)
                     continue;
@@ -164,6 +169,7 @@ namespace Ksp2UnityTools.Editor
                 retargetedPaths.Add(path.Replace('\\', '/'));
             }
 
+            SessionState.SetBool(LegacyScriptsRetargetedKey, true);
             if (retargetedPaths.Count == 0)
                 return;
 
@@ -171,6 +177,20 @@ namespace Ksp2UnityTools.Editor
             UnityEngine.Debug.Log(
                 $"Redux SDK pointed the Assembly-CSharp scripts in {retargetedPaths.Count} assets at Ksp2Redux: {string.Join(", ", retargetedPaths)}"
             );
+        }
+
+        private static string ReadUnityYaml(string path)
+        {
+            using var file = File.OpenRead(path);
+            Span<byte> header = stackalloc byte[8];
+            int read = file.Read(header);
+            int start = read >= 3 && header[0] == 0xef && header[1] == 0xbb && header[2] == 0xbf ? 3 : 0;
+            if (read < start + UnityYamlHeader.Length || !header.Slice(start, UnityYamlHeader.Length).SequenceEqual(UnityYamlHeader))
+                return null;
+
+            file.Position = 0;
+            using var reader = new StreamReader(file);
+            return reader.ReadToEnd();
         }
 
         // A script's fileID hashes only its namespace and class name, and the facades forward each type to the same

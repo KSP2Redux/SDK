@@ -124,7 +124,8 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Authoring
             string suffix = "_" + sidecar.GetType().Name + ".asset";
             if (!sidecarPath.EndsWith(suffix)) return null;
             string dir = Path.GetDirectoryName(sidecarPath)?.Replace('\\', '/');
-            if (string.IsNullOrEmpty(dir) || !dir.EndsWith("/" + DataFolderName)) return null;
+            if (string.IsNullOrEmpty(dir) || !dir.EndsWith("/" + DataFolderName, System.StringComparison.OrdinalIgnoreCase))
+                return null;
             string runtimeDir = dir.Substring(0, dir.Length - DataFolderName.Length - 1);
             string baseName = Path.GetFileName(sidecarPath.Substring(0, sidecarPath.Length - suffix.Length));
             return AssetDatabase.LoadAssetAtPath<T>($"{runtimeDir}/{baseName}.asset");

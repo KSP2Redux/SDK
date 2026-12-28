@@ -608,6 +608,7 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring
             // subdivision job is still reading them otherwise.
             if (Pqs != null)
             {
+                DecalBaker.CancelQueuedRebuild(DecalControllerHelper.Resolve(Pqs, false));
                 DecalBaker.CompletePendingSurfaceJob(Pqs);
             }
             if (Pqs != null && Pqs.isActive)

@@ -30,7 +30,8 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Validation.Validators.Biome
             if (pqsData?.heightMapInfo?.mask == null) yield break;
 
             PQSDataAuthoring sidecar = AuthoringSidecars.GetOrCreate(pqsData);
-            if (sidecar?.biomeChannelMapping == null) yield break;
+            if (sidecar == null || sidecar.BiomeLookupSource != null || sidecar.biomeChannelMapping == null)
+                yield break;
 
             bool anyMapped = false;
             for (int i = 0; i < sidecar.biomeChannelMapping.Length; i++)

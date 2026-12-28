@@ -51,8 +51,9 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Tools
         /// Returns the <see cref="PQSDecalController" /> for the given <paramref name="planet" />, lazily wiring its <see cref="PQSDecalController.CoreCelestialBodyData" /> reference and ensuring its instance buffer is initialized.
         /// </summary>
         /// <param name="planet">The PQS to resolve a controller for.</param>
+        /// <param name="refreshInstances">True to complete pending surface work and refresh instances, false for a lookup during validation or import.</param>
         /// <returns>The resolved controller, or null if the planet is null or has no controller in its hierarchy.</returns>
-        public static PQSDecalController Resolve(PQS planet)
+        public static PQSDecalController Resolve(PQS planet, bool refreshInstances = true)
         {
             if (planet == null) return null;
             if (planet != _cachedPqs || _cachedController == null)
@@ -79,7 +80,11 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Tools
             // The PQS subdivision job calls GetDecalInstancesAllocatesAndCopy on the first frame
             // and NREs if _decalInstances was never initialized. RefreshDecalInstances allocates
             // it even when the list is empty, so leave this outside the cache gate.
-            _cachedController.RefreshDecalInstances();
+            if (refreshInstances)
+            {
+                DecalBaker.CompletePendingSurfaceJob(planet);
+                _cachedController.RefreshDecalInstances();
+            }
             return _cachedController;
         }
     }

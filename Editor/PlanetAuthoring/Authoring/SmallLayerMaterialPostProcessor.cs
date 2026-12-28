@@ -19,6 +19,10 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Authoring
             string[] movedAssets,
             string[] movedFromAssetPaths)
         {
+            // Technical identity imports must preserve derived planet source assets.
+            if (System.Environment.GetEnvironmentVariable("REDUX_EXACT_SOURCE_IMPORT") == "1")
+                return;
+
             var changedMaterials = CollectChangedSmallLayerMaterials(importedAssets);
             if (changedMaterials.Count == 0) return;
 
@@ -46,6 +50,9 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Authoring
             var set = new HashSet<SmallLayerMaterial>();
             foreach (var path in importedAssets)
             {
+                // Avoid loading unrelated assets during a full project import.
+                if (!typeof(SmallLayerMaterial).IsAssignableFrom(AssetDatabase.GetMainAssetTypeAtPath(path)))
+                    continue;
                 var asset = AssetDatabase.LoadAssetAtPath<SmallLayerMaterial>(path);
                 if (asset != null) set.Add(asset);
             }

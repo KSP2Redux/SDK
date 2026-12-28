@@ -10,7 +10,10 @@ TrueTypeFontImporter:
   includeFontData: 1
   fontNames:
   - Neue Pixel Sans
-  fallbackFontReferences: []
+  fallbackFontReferences:
+  - {fileID: 12800000, guid: 09beaa06325936147827272bdd2b684e, type: 3}
+  - {fileID: 12800000, guid: 2382815148498f24896159550acad819, type: 3}
+  - {fileID: 12800000, guid: bc9763055a6f75f43bafac072693140f, type: 3}
   customCharacters: 
   fontRenderingMode: 0
   ascentCalculationMode: 1

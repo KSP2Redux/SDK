@@ -11,7 +11,7 @@ MonoBehaviour:
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: dcf5744f43aeaac46a432d1a0848766a, type: 3}
   m_Name: SmoothingPad
-  m_EditorClassIdentifier: Assembly-CSharp::PQSDecal
+  m_EditorClassIdentifier: "Ksp2Redux::PQSDecal"
   DecalID: d3bfa50a-df12-4d18-89e0-07fb888f7271
   HeightScale: 0
   HeightBlendMode: 2

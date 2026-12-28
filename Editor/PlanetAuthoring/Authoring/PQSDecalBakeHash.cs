@@ -1,4 +1,5 @@
-using System.Collections.Generic;
+using System.Globalization;
+using Ksp2UnityTools.Editor.PlanetAuthoring.Tools;
 using UnityEditor;
 using UnityEngine;
 
@@ -23,22 +24,24 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Authoring
         /// <returns>The hex-string form of the input <see cref="Hash128" />, or the empty string when <paramref name="controller" /> is null.</returns>
         public static string Compute(PQSDecalController controller)
         {
-            if (controller == null) return string.Empty;
+            if (controller == null)
+                return string.Empty;
 
             var hash = new Hash128();
-            hash.Append(GuidOrEmpty(controller.SharedHeightmap));
-            hash.Append(GuidOrEmpty(controller.SharedAlphaMap));
+            hash.Append("decal-bake-input-v2");
+            AppendTexture(ref hash, controller.SharedHeightmap);
+            AppendTexture(ref hash, controller.SharedAlphaMap);
+            hash.Append((int)controller.DecalHeightFilteringMode);
+            hash.Append((int)controller.DecalAlphaFilteringMode);
+            hash.Append((int)controller.PQSDataOutputType);
+            hash.Append((int)controller.DecalMaskTextureSize);
+            hash.Append(controller.UseMaskTexture ? 1 : 0);
+            AppendTexture(ref hash, controller.DecalMaskTex);
 
-            // Unique templates in instance order, deduplicated. Mirrors DecalBaker.CollectTemplates.
-            var seen = new HashSet<PQSDecal>();
-            if (controller.PqsDecalInstanceList != null)
+            // The list survives runtime instance sorting and matches the baker's actual slice mapping.
+            foreach (PQSDecal template in DecalBaker.CollectTemplates(controller))
             {
-                foreach (var inst in controller.PqsDecalInstanceList)
-                {
-                    if (inst == null || inst.PQSDecal == null) continue;
-                    if (!seen.Add(inst.PQSDecal)) continue;
-                    AppendTemplate(ref hash, inst.PQSDecal);
-                }
+                AppendTemplate(ref hash, template);
             }
             return hash.ToString();
         }
@@ -73,19 +76,49 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Authoring
                 hash.Append("tex:null");
                 return;
             }
-            hash.Append(GuidOrEmpty(auth.Diffuse));
-            hash.Append(GuidOrEmpty(auth.Normal));
-            hash.Append(GuidOrEmpty(auth.AlphaMaskTexture));
-            hash.Append(GuidOrEmpty(auth.Peak));
-            hash.Append(GuidOrEmpty(auth.Slope));
+            AppendTexture(ref hash, auth.HeightMap);
+            AppendTexture(ref hash, auth.AlphaMap);
+            AppendTexture(ref hash, auth.Diffuse);
+            AppendTexture(ref hash, auth.Normal);
+            AppendTexture(ref hash, auth.AlphaMaskTexture);
+            AppendTexture(ref hash, auth.Peak);
+            AppendTexture(ref hash, auth.Slope);
         }
 
-        private static string GuidOrEmpty(Object obj)
+        private static void AppendTexture(ref Hash128 hash, Texture texture)
         {
-            if (obj == null) return string.Empty;
-            var path = AssetDatabase.GetAssetPath(obj);
-            if (string.IsNullOrEmpty(path)) return string.Empty;
-            return AssetDatabase.AssetPathToGUID(path);
+            if (texture == null)
+            {
+                hash.Append("texture:null");
+                return;
+            }
+            string path = AssetDatabase.GetAssetPath(texture);
+            if (!string.IsNullOrEmpty(path))
+            {
+                AssetDatabase.TryGetGUIDAndLocalFileIdentifier(texture, out string guid, out long localId);
+                hash.Append(guid);
+                hash.Append(localId.ToString(CultureInfo.InvariantCulture));
+                // Unity caches dependency hashes. Validator ticks never reread the source pixel buffers.
+                hash.Append(AssetDatabase.GetAssetDependencyHash(path).ToString());
+            }
+            else
+            {
+                hash.Append(texture.GetEntityId().ToString());
+            }
+            hash.Append(texture.imageContentsHash.ToString());
+            // Detect unsaved SetPixelData/Apply edits as well as importer-driven content changes.
+            hash.Append(texture.updateCount.ToString(CultureInfo.InvariantCulture));
+            hash.Append(texture.width);
+            hash.Append(texture.height);
+            hash.Append((int)texture.graphicsFormat);
+            hash.Append(texture.mipmapCount);
+            hash.Append(texture.isReadable ? 1 : 0);
+            hash.Append((int)texture.filterMode);
+            hash.Append(texture.anisoLevel);
+            hash.Append(texture.mipMapBias);
+            hash.Append((int)texture.wrapModeU);
+            hash.Append((int)texture.wrapModeV);
+            hash.Append((int)texture.wrapModeW);
         }
     }
 }

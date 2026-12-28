@@ -11,7 +11,7 @@ MonoBehaviour:
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: 2f0b0c553be8edd4682e9180fdd13e37, type: 3}
   m_Name: I2Languages
-  m_EditorClassIdentifier: Assembly-CSharp::I2.Loc.LanguageSourceAsset
+  m_EditorClassIdentifier: "Ksp2Redux::I2.Loc.LanguageSourceAsset"
   mSource:
     UserAgreesToHaveItOnTheScene: 0
     UserAgreesToHaveItInsideThePluginsFolder: 0

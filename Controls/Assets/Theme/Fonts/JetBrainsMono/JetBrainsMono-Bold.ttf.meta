@@ -11,8 +11,11 @@ TrueTypeFontImporter:
   fontNames:
   - JetBrains Mono-Bold
   fallbackFontReferences:
-  - {fileID: 12800000, guid: 0054e47f555043b4e8dabb3f52d48a71, type: 3}
-  - {fileID: 12800000, guid: d0a9a6105fa2c1440aeca2520b6d90ae, type: 3}
+  - {fileID: 12800000, guid: 05a4db29566a1514182696cf87f1fd33, type: 3}
+  - {fileID: 12800000, guid: 32514d1981653d843a90dd8a00aa0d4c, type: 3}
+  - {fileID: 12800000, guid: 821622d7c975dae40aeee3104f9a2aa1, type: 3}
+  - {fileID: 12800000, guid: 2382815148498f24896159550acad819, type: 3}
+  - {fileID: 12800000, guid: 74106d7f24ebcf14a888fd48871e001d, type: 3}
   customCharacters: 
   fontRenderingMode: 0
   ascentCalculationMode: 1
