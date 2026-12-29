@@ -17,13 +17,12 @@ namespace UitkForKsp2.Controls
     public partial class AppShell : VisualElement
     {
         private const string UppercaseLocalizationClass = "uppercase";
-        private const string DefaultDashes = "----------------------------------------------------------------------------------------------------------------------------------------------------------------/";
         private const string CompactTitleClass = "oab-window-header-title--compact";
 
         private readonly VisualElement _header;
         private readonly VisualElement _icon;
         private readonly Label _title;
-        private readonly Label _dashes;
+        private readonly VisualElement _dashes;
         private readonly VisualElement _closeContainer;
         private readonly Button _closeButton;
         private readonly VisualElement _content;
@@ -54,13 +53,13 @@ namespace UitkForKsp2.Controls
             _title = new Label { name = "header-title" };
             _title.AddToClassList("oab-window-header-title");
 
-            _dashes = new Label(DefaultDashes) { name = "header-dashes" };
+            _dashes = new VisualElement() { name = "header-dashes" };
             _dashes.AddToClassList("oab-window-header-dashes");
 
             _closeContainer = new VisualElement { name = "header-close-container" };
             _closeContainer.AddToClassList("oab-window-close-container");
 
-            _closeButton = new Button { name = "header-close-button", text = "x" };
+            _closeButton = new Button { name = "header-close-button" };
             _closeButton.AddToClassList("oab-close-button");
             _closeButton.AddToClassList("ui-sound-close");
             _closeButton.clicked += OnCloseButtonClicked;
@@ -170,14 +169,6 @@ namespace UitkForKsp2.Controls
 
                 UpdateIcon();
             }
-        }
-
-        [CreateProperty]
-        [UxmlAttribute("dashes")]
-        public string Dashes
-        {
-            get => _dashes.text;
-            set => _dashes.text = string.IsNullOrEmpty(value) ? DefaultDashes : value;
         }
 
         [CreateProperty]

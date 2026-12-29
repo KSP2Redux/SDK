@@ -3,13 +3,17 @@
 /*noinspection CssInvalidPseudoSelector*/
 :root {
     /*noinspection CssUnknownTarget*/
+    --font-extra-light: url('Fonts/JetBrainsMono/JetBrainsMono-ExtraLight SDF.asset');
+    /*noinspection CssUnknownTarget*/
+    --font-light: url('Fonts/JetBrainsMono/JetBrainsMono-Light SDF.asset');
+    /*noinspection CssUnknownTarget*/
     --font-regular: url('Fonts/JetBrainsMono/JetBrainsMono-Regular SDF.asset');
     /*noinspection CssUnknownTarget*/
     --font-medium: url('Fonts/JetBrainsMono/JetBrainsMono-Medium SDF.asset');
     /*noinspection CssUnknownTarget*/
     --font-bold: url('Fonts/JetBrainsMono/JetBrainsMono-Bold SDF.asset');
     /*noinspection CssUnknownTarget*/
-    --font-title-big: url('Fonts/LEDCounter7/led_counter-7 SDF.asset');
+    --font-title-big: url('Fonts/LEDCounter7/LEDCounter7Mod SDF.asset');
     /*noinspection CssUnknownTarget*/
     --font-title-big-italic: url('Fonts/LEDCounter7/led_counter-7_italic SDF.asset');
     /*noinspection CssUnknownTarget*/
@@ -39,8 +43,8 @@
 .unity-scroll-view {
     width: 100%;
     height: 100%;
-    background-color: #1e2129;
-    border-radius: 6px;
+    -unity-background-image-tint-color: #1e2129;
+    background-image: url('project://database/Packages/ksp2redux.sdk/Assets/Theme/Sprites/frame-fill?fileID=21300000&guid=1f99bb986215ce04cb9c71b7636fe6fc&type=3#frame-fill');
     padding: 8px;
 }
 
@@ -51,9 +55,8 @@
 .unity-list-view > .unity-scroll-view {
     width: 100%;
     height: 100%;
-    background-color: initial;
-    border-radius: 6px;
-    padding: 8px;
+    -unity-background-image-tint-color: #1e2129;
+    background-image: url('project://database/Packages/ksp2redux.sdk/Assets/Theme/Sprites/frame-fill?fileID=21300000&guid=1f99bb986215ce04cb9c71b7636fe6fc&type=3#frame-fill');
 }
 
 /* endregion */
@@ -65,17 +68,13 @@
 }
 
 .unity-scroller--vertical {
-    background-image: url('project://database/Packages/uitkforksp2.controls/Assets/Theme/Sprites/scrollbar-edges-vertical.png?fileID=21300000&guid=a1b28550181c61e4d9d05ce237499374&type=3#scrollbar-edges-vertical');
     margin-left: 2px;
-    margin-right: -4px;
-    width: 5px;
+    width: 6px;
 }
 
 .unity-scroller--horizontal {
-    background-image: url('project://database/Packages/uitkforksp2.controls/Assets/Theme/Sprites/scrollbar-edges-horizontal.png?fileID=21300000&guid=e8537fdfddf93f54cb1d0055f4247913&type=3#scrollbar-edges-horizontal');
-    margin-top: 2px;
-    margin-bottom: -4px;
-    height: 5px;
+    margin: 0;
+    height: 6px;
 }
 
 .unity-scroller > .unity-base-slider {
@@ -83,26 +82,33 @@
 }
 
 .unity-scroller--vertical > .unity-base-slider {
-    width: 5px;
+    width: 6px;
+    margin: 0;
+    padding: 0;
 }
 
 .unity-scroller--horizontal > .unity-base-slider {
-    height: 5px;
+    height: 6px;
+    margin: 0;
+    padding: 0;
 }
 
 .unity-scroller > .unity-base-slider > .unity-base-slider__input {
     border-width: 0;
     border-radius: 0;
     background-color: transparent;
+    -unity-background-image-tint-color: transparent;
+    background-image: none;
 }
 
 .unity-scroller--vertical > .unity-base-slider > .unity-base-slider__input {
-    width: 5px;
+    width: 6px;
+    margin: 0;
 }
 
 .unity-scroller--horizontal > .unity-base-slider > .unity-base-slider__input {
-    margin-top: -4px;
-    height: 5px;
+    margin: 0;
+    height: 6px;
 }
 
 .unity-scroller > .unity-scroller__low-button,
@@ -110,22 +116,25 @@
     display: none;
 }
 
-.unity-scroller .unity-base-slider__drag-container {
+.unity-scroller .unity-base-slider__drag-container,
+.unity-scroller > .unity-base-slider > .unity-base-field__input > .unity-base-slider__drag-container {
+    margin: 0;
+    border-width: 0;
     background-color: transparent;
     background-repeat: repeat;
+    background-image: none;
     -unity-background-image-tint-color: rgb(85, 92, 106);
 }
 
 .unity-scroller--vertical .unity-base-slider__drag-container {
-    width: 5px;
-    background-image: url('project://database/Packages/uitkforksp2.controls/Assets/Theme/Sprites/scrollbar-path-vertical.png?fileID=21300000&guid=a7bd774c81b4bf9469abdad37eac6272&type=3#scrollbar-path-vertical');
+    width: 6px;
     background-size: 5px 8px;
 }
 
 .unity-scroller--horizontal .unity-base-slider__drag-container {
-    height: 5px;
-    background-image: url('project://database/Packages/uitkforksp2.controls/Assets/Theme/Sprites/scrollbar-path-horizontal.png?fileID=21300000&guid=9e45d9533b61a06449f92d23eba816c6&type=3#scrollbar-path-horizontal');
+    height: 6px;
     background-size: 8px 5px;
+    background-image: none;
 }
 
 .unity-scroller .unity-base-slider__tracker {
@@ -134,8 +143,7 @@
 }
 
 .unity-scroller--vertical .unity-base-slider__tracker {
-    width: 5px;
-    margin-left: 3px;
+    width: 1px;
 }
 
 .unity-scroller--horizontal .unity-base-slider__tracker {
@@ -151,27 +159,55 @@
 }
 
 .unity-scroller >.unity-base-slider--vertical > .unity-base-field__input > .unity-base-slider__drag-container > .unity-base-slider__tracker {
-    width: 0;
+    width: 6px;
+    margin: 0;
+    -unity-slice-type: tiled;
+    background-size: initial;
+    background-position-x: center;
+    background-image: url('project://database/Packages/ksp2redux.sdk/Controls/Assets/Theme/Sprites/scrollbar-path.png?fileID=21300000&guid=8518e1e5ad1b88541b6bc2d52ef69d02&type=3#scrollbar-path');
 }
 
 .unity-scroller > .unity-base-slider > .unity-base-field__input > .unity-base-slider__drag-container > .unity-base-slider__dragger {
     background-color: rgb(105, 109, 255);
-    -unity-background-image-tint-color: rgb(50, 13, 190);
-    background-size: auto;
+    background-image: url('project://database/Packages/ksp2redux.sdk/Controls/Assets/Theme/Sprites/scrollbar-handle-border.png?fileID=21300000&guid=a18cbf4b0519be14986fe230ff218ed5&type=3#scrollbar-handle-border');
+    -unity-background-image-tint-color: rgb(0, 0, 0);
+    -unity-slice-left: 2;
+    -unity-slice-right: 2;
+    -unity-slice-top: 2;
+    -unity-slice-bottom: 2;
+    -unity-background-scale-mode: stretch-to-fill;
+    background-repeat: no-repeat;
+    background-position: center;
     border-width: 0;
-    border-radius: 4px;
+    border-radius: 2.5px;
+    transition-property: background-color;
+}
+
+.unity-scroller > .unity-base-slider > .unity-base-field__input > .unity-base-slider__drag-container > .unity-base-slider__dragger-border {
+
 }
 
 .unity-scroller--vertical > .unity-base-slider > .unity-base-field__input > .unity-base-slider__drag-container > .unity-base-slider__dragger {
-    background-image: url('project://database/Packages/uitkforksp2.controls/Assets/Theme/Sprites/scrollbar-grip-vertical.png?fileID=21300000&guid=172f74db8c23df14688f4b20003e6e5a&type=3#scrollbar-grip-vertical');
-    margin-left: -3px;
-    width: 5px;
+    position: absolute;
+    left: 0;
+    right: 0;
+    width: auto;
+    margin: 0;
+    height: auto;
 }
 
 .unity-scroller--horizontal > .unity-base-slider > .unity-base-field__input > .unity-base-slider__drag-container > .unity-base-slider__dragger {
-    background-image: url('project://database/Packages/uitkforksp2.controls/Assets/Theme/Sprites/scrollbar-grip-horizontal.png?fileID=21300000&guid=98cbb4b2b30aeab448a879557e1b8c50&type=3#scrollbar-grip-horizontal');
-    margin-top: -3px;
-    height: 5px;
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    height: auto;
+    margin: 0;
+    width: auto;
+}
+
+.unity-scroller > .unity-base-slider:inactive > .unity-base-field__input > .unity-base-slider__drag-container > .unity-base-slider__dragger,
+.unity-scroller > .unity-base-slider:active > .unity-base-field__input > .unity-base-slider__drag-container > .unity-base-slider__dragger {
+    background-color: rgb(105, 109, 255);
 }
 
 .unity-scroller > .unity-base-slider > .unity-base-field__input > .unity-base-slider__drag-container > .unity-base-slider__dragger:hover {
@@ -180,10 +216,7 @@
 
 .unity-scroller > .unity-base-field:focus > .unity-base-slider__input > .unity-base-slider__drag-container .unity-base-slider__dragger {
     background-color: rgb(205, 205, 255);
-}
-
-.unity-scroller > .unity-base-field:focus > .unity-base-slider__input > .unity-base-slider__drag-container .unity-base-slider__dragger:hover {
-    background-color: rgb(205, 205, 255);
+    -unity-background-image-tint-color: rgb(0, 0, 0);
 }
 
 /* endregion */
@@ -206,7 +239,7 @@
     background-color: transparent;
     -unity-background-image-tint-color: rgba(0, 0, 0, 0.2);
     border-radius: 0;
-    background-image: url('project://database/Packages/uitkforksp2.controls/Assets/Theme/Sprites/frame-fill?fileID=21300000&guid=1f99bb986215ce04cb9c71b7636fe6fc&type=3#frame-fill');
+    background-image: url('project://database/Packages/ksp2redux.sdk/Assets/Theme/Sprites/frame-fill?fileID=21300000&guid=1f99bb986215ce04cb9c71b7636fe6fc&type=3#frame-fill');
 }
 .unity-base-slider > .unity-base-field__input > .unity-base-slider__drag-container {
     margin: 1;
@@ -218,10 +251,8 @@
 .unity-min-max-slider > .unity-base-field__input > .unity-min-max-slider__dragger > .unity-min-max-slider__max-thumb {
     border-color: transparent;
     background-color: transparent;
-    height: 23px;
-    margin-top: -12;
     -unity-background-image-tint-color: #C5E5F5;
-    background-image: url('project://database/Packages/uitkforksp2.controls/Assets/Theme/Sprites/slider-frame?fileID=21300000&guid=6b1e9d0b6b0ee504892dc19a4085e95a&type=3#slider-frame');
+    background-image: url('project://database/Packages/uitkforksp2.controls/Assets/Theme/Sprites/slider-frame?fileID=21300000&guid=1efe46410a78dfa48b4d988a0ae2e1e4&type=3#slider-handle');
     transition-property: -unity-background-image-tint-color;
     transition-duration: 0.2s;
 }
@@ -237,13 +268,45 @@
 }
 
 .unity-base-slider--horizontal > .unity-base-field__input > .unity-base-slider__drag-container > .unity-base-slider__dragger {
-    margin-left: 4px;
-    margin-right: 4px;
-    width: 6px;
+    margin-top: -13px;
+    margin-left: 5px;
+    margin-right: 5px;
+    width: 4px;
+    height: 92%;
+}
+
+.unity-base-slider--horizontal > .unity-base-field__input > .unity-base-slider__drag-container > .unity-base-slider__dragger-border {
+    width: auto;
+    height: 1px;
+    position: absolute;
+    top: 50%;
+    background-image: url('project://database/Packages/uitkforksp2.controls/Assets/Theme/Sprites/dash.png?fileID=21300000&guid=8bcad968150482849aed7025ed71c162&type=3#dash');
+    margin: 0 6px;
+    background-repeat: repeat-x;
+    background-size: 24px;
+}
+
+.unity-base-slider--vertical > .unity-base-field__input {
+    margin: 5px 0;
+}
+
+.unity-base-slider--vertical > .unity-base-field__input > .unity-base-slider__drag-container {
 }
 
 .unity-base-slider--vertical > .unity-base-field__input > .unity-base-slider__drag-container > .unity-base-slider__dragger {
-    height: 6px;
+    margin-left: -13px;
+    width: 95%;
+    height: 4px;
+}
+
+.unity-base-slider--vertical > .unity-base-field__input > .unity-base-slider__drag-container > .unity-base-slider__dragger-border {
+    height: auto;
+    width: 6px;
+    position: absolute;
+    background-image: url('project://database/Packages/uitkforksp2.controls/Assets/Theme/Sprites/scroll-handle-grip.png?fileID=21300000&guid=172f74db8c23df14688f4b20003e6e5a&type=3#scroll-handle-grip');
+    margin: 6px 0;
+    background-size: 11px 24px;
+    background-position: center;
 }
 
 .unity-min-max-slider > .unity-base-field__input {
@@ -274,8 +337,35 @@
 
 .unity-base-slider > .unity-base-field__input > .unity-base-slider__drag-container > .unity-base-slider__tracker {
     background-color: transparent;
-    -unity-background-image-tint-color: rgb(119, 152, 204);
+    -unity-background-image-tint-color: rgb(79, 86, 101);
     border-width: 0;
+    border-color: transparent;
+}
+
+.unity-base-slider--horizontal > .unity-base-field__input .unity-base-slider__fill {
+    background-image: url('project://database/Packages/uitkforksp2.controls/Assets/Theme/Sprites/dash.png?fileID=21300000&guid=8bcad968150482849aed7025ed71c162&type=3#dash');
+    -unity-background-image-tint-color: rgb(130, 167, 255);
+    background-color: transparent;
+    background-repeat: repeat-x;
+    background-size: 24px;
+    height: 1px;
+    margin-left: 1px;
+    border-width: 0;
+    background-position-x: left;
+    border-color: transparent;
+}
+
+.unity-base-slider--vertical > .unity-base-field__input .unity-base-slider__fill {
+    background-image: url('project://database/Packages/uitkforksp2.controls/Assets/Theme/Sprites/dash-vertical.png?fileID=21300000&guid=0e65a876ff1790c4cae165cb75a2e6dd&type=3#dash-vertical');
+    -unity-background-image-tint-color: rgb(130, 167, 255);
+    background-color: transparent;
+    background-repeat: repeat-y;
+    background-size: 11px 24px;
+    background-position: bottom;
+    width: 1px;
+    margin-top: 1px;
+    border-width: 0;
+    border-color: transparent;
 }
 
 .unity-base-slider--horizontal > .unity-base-field__input > .unity-base-slider__drag-container > .unity-base-slider__tracker {
@@ -291,13 +381,14 @@
     width: 1px;
     margin: 6px 0;
     background-repeat: repeat-y;
-    background-size: 11px;
+    background-size: 11px 24px;
+    background-position: bottom;
 }
 
 .unity-min-max-slider > .unity-base-field__input > .unity-min-max-slider__tracker {
     background-color: transparent;
     background-image: url('project://database/Packages/uitkforksp2.controls/Assets/Theme/Sprites/dash.png?fileID=21300000&guid=8bcad968150482849aed7025ed71c162&type=3#dash');
-    -unity-background-image-tint-color: rgb(119, 152, 204);
+    -unity-background-image-tint-color: rgb(124, 159, 214);
     background-repeat: repeat;
     background-size: 24px;
     margin: 0 8px;
@@ -318,7 +409,7 @@
     border-radius: 8px;
     font-size: 14px;
     transition-property: -unity-background-image-tint-color, background-color, border-color;
-    transition-duration: 0.3s;
+    transition-duration: 0.05s;
 }
 
 .unity-button.unity-text-element:hover {
@@ -364,7 +455,7 @@
 
 .unity-base-text-field {
     margin: 0;
-    padding: 4px 0;
+    padding: 0;
     --unity-cursor-color:#ffffff;
 }
 
@@ -374,7 +465,7 @@
     background-color: transparent;
     border-width: 0;
     padding: 1px;
-    margin: 2px 0 0 0;
+    margin: 0;
 }
 
 .unity-base-text-field > .unity-base-field__input.unity-base-text-field__input:hover {
@@ -393,9 +484,16 @@
     -unity-text-align: middle-left;
 }
 
+.unity-base-text-field > .unity-base-text-field__input > .unity-base-text-field__multiline-container {
+    background-image: url('project://database/Packages/uitkforksp2.controls/Assets/Theme/Sprites/frame-border?fileID=21300000&guid=ba6e22273ed2e7c42867e7a84c655617&type=3#frame-border');
+    -unity-background-image-tint-color: rgba(164, 170, 182, 0.2);
+    padding: 3 4 3 4px;
+    overflow: hidden;
+}
+
 .unity-base-text-field > .unity-base-text-field__input > .unity-text-element--inner-input-field-component {
     background-image: url('project://database/Packages/uitkforksp2.controls/Assets/Theme/Sprites/frame-border?fileID=21300000&guid=ba6e22273ed2e7c42867e7a84c655617&type=3#frame-border');
-    -unity-background-image-tint-color: rgba(86, 90, 100, 1);
+    -unity-background-image-tint-color: rgba(164, 170, 182, 0.2);
     padding: 4 6 4 6px;
 }
 
@@ -641,7 +739,6 @@
     height: 24px;
     max-width: 24px;
     max-height: 24px;
-    -unity-slice-scale: 0.5px;
     justify-content: center;
     border-radius: 0;
     background-image: url('project://database/Packages/uitkforksp2.controls/Assets/Theme/Sprites/frame-radio-button-fill.png?fileID=21300000&guid=3d0ae9bf5f90f0447bab7512b1e6aac5&type=3#frame-radio-button-fill');
@@ -651,8 +748,7 @@
     border-radius: 0;
     width: 12px;
     height: 12px;
-    background-image: url('project://database/Packages/uitkforksp2.controls/Assets/Theme/Sprites/bar-toggle-bg.png?fileID=21300000&guid=cd4d405f4f629034b83d66d6ffd4ed77&type=3#bar-toggle-bg');
-    -unity-slice-scale: 0.5px;
+    background-image: url('project://database/Packages/uitkforksp2.controls/Assets/Theme/Sprites/bar-toggle-bg.png?fileID=21300000&guid=07c6d874f871e1c4ba63a23590b015eb&type=3#bar-toggle-bg');
     background-color: transparent;
     -unity-background-image-tint-color: #00cc53;
     transition-property: -unity-background-image-tint-color;
@@ -690,33 +786,34 @@
 /* region ============ Foldout ============ */
 
 .unity-foldout {
-    transition-property: background-color;
-    transition-duration: 0.2s;
-    background-color: rgb(27, 29, 35);
-    border-radius: 8px;
+    transition-property: -unity-background-image-tint-color;
+    transition-duration: 0.1s;
+    background-image: url('project://database/Packages/ksp2redux.sdk/Controls/Assets/Theme/Sprites/frame-fill.png?fileID=21300000&guid=1f99bb986215ce04cb9c71b7636fe6fc&type=3#frame-fill');
+    -unity-background-image-tint-color: rgb(27, 29, 35);
 }
 
 .unity-foldout:hover {
-    background-color: rgb(56, 61, 75);
+    -unity-background-image-tint-color: rgb(56, 61, 75);
 }
 
 .unity-foldout:focus {
-    background-color: rgb(34, 42, 50);
+    -unity-background-image-tint-color: rgb(34, 42, 50);
 }
 
 .unity-foldout:checked {
-    background-color: rgb(46, 53, 64);
+    -unity-background-image-tint-color: rgb(46, 53, 64);
 }
 
 .unity-foldout:checked:hover {
-    background-color: rgb(56, 61, 75);
+    -unity-background-image-tint-color: rgb(56, 61, 75);
 }
 
 .unity-foldout > .unity-foldout__content {
     padding: 4px;
     margin: 2px;
-    background-color: rgb(28, 34, 42);
-    border-radius: 4px;
+    margin-bottom: 4px;
+    background-image: url('project://database/Packages/ksp2redux.sdk/Controls/Assets/Theme/Sprites/frame-fill.png?fileID=21300000&guid=1f99bb986215ce04cb9c71b7636fe6fc&type=3#frame-fill');
+    -unity-background-image-tint-color: rgb(28, 34, 42);
     flex-grow: 1;
 }
 
@@ -786,9 +883,10 @@
     font-size: 30px;
     -unity-text-auto-size: best-fit 12px 30px;
     -unity-background-image-tint-color: rgb(175, 178, 190);
+    transition-property: -unity-background-image-tint-color;
+    transition-duration: 0.05s;
     background-color: transparent;
-    border-radius: 8px;
-    border-width: 2px;
+    border-radius: 0;
     border-color: rgb(175, 178, 190);
     color: rgb(175, 178, 190);
 }
@@ -849,32 +947,109 @@
     height: 14px;
 }
 
-.unity-popup-field > .ksp2-dropdown-background {
+.ksp2-dropdown {
+    height: 30px;
+    margin: 0;
+    padding: 0;
     flex-grow: 1;
-    padding: 1px;
+    background-color: transparent;
+    color: rgb(122, 133, 153);
+}
+
+.ksp2-dropdown:hover,
+.ksp2-dropdown:active,
+.ksp2-dropdown:focus,
+.ksp2-dropdown:disabled {
+    background-color: transparent;
+}
+
+.ksp2-dropdown > .unity-popup-field__input {
+    flex-grow: 1;
+    flex-direction: row;
+    align-items: center;
+    padding: 0;
     border-width: 0;
     background-color: transparent;
     margin: 0;
-    background-image: url('project://database/Packages/uitkforksp2.controls/Assets/Theme/Sprites/frame-fill?fileID=21300000&guid=1f99bb986215ce04cb9c71b7636fe6fc&type=3#frame-fill');
+    background-image: url('project://database/Packages/ksp2redux.sdk/Assets/Theme/Sprites/frame-fill?fileID=21300000&guid=1f99bb986215ce04cb9c71b7636fe6fc&type=3#frame-fill');
+    -unity-slice-left: 12;
+    -unity-slice-right: 12;
+    -unity-slice-top: 12;
+    -unity-slice-bottom: 12;
+    -unity-background-scale-mode: stretch-to-fill;
     -unity-background-image-tint-color: rgba(0, 0, 0, 0.2);
     transition-property: -unity-background-image-tint-color;
     transition-duration: 0.1s;
 }
 
-.unity-popup-field > .ksp2-dropdown-background > .ksp2-dropdown-border {
-    flex-grow: 1;
-    flex-shrink: 0;
-    -unity-background-image-tint-color: rgba(86, 90, 100, 1);
+.ksp2-dropdown > .unity-popup-field__input > .ksp2-dropdown__border {
+    position: absolute;
+    top: 1px;
+    right: 1px;
+    bottom: 1px;
+    left: 1px;
+    border-width: 0;
+    background-color: transparent;
     background-image: url('project://database/Packages/uitkforksp2.controls/Assets/Theme/Sprites/frame-border?fileID=21300000&guid=ba6e22273ed2e7c42867e7a84c655617&type=3#frame-border');
+    -unity-slice-left: 12;
+    -unity-slice-right: 12;
+    -unity-slice-top: 12;
+    -unity-slice-bottom: 12;
+    -unity-background-scale-mode: stretch-to-fill;
+    -unity-background-image-tint-color: rgba(164, 170, 182, 0.2);
+    transition-duration: 0.05s;
 }
 
-.ksp2-dropdown-border {
-    flex-direction: row;
-    padding: 0px 12px;
-}
-
-.ksp2-dropdown-border > .unity-popup-field__text {
+.ksp2-dropdown > .unity-popup-field__input > .unity-base-popup-field__text {
     flex-grow: 1;
+    flex-shrink: 1;
+    margin: 0 4px 0 8px;
+    padding: 0;
+    color: rgb(122, 133, 153);
+    -unity-font-definition: var(--font-regular);
+    -unity-font-style: normal;
+    -unity-text-generator: advanced;
+    font-size: 15.84px;
+    -unity-text-auto-size: best-fit 12.32px 15.84px;
+    -unity-text-align: middle-left;
+    white-space: normal;
+}
+
+.ksp2-dropdown > .unity-base-field__label.unity-text-element,
+.ksp2-dropdown:hover > .unity-base-field__label.unity-text-element,
+.ksp2-dropdown:active > .unity-base-field__label.unity-text-element,
+.ksp2-dropdown:focus > .unity-base-field__label.unity-text-element,
+.ksp2-dropdown:disabled > .unity-base-field__label.unity-text-element {
+    color: #C0C7D5;
+}
+
+.ksp2-dropdown > .unity-popup-field__input > .unity-base-popup-field__arrow {
+    width: 10px;
+    min-width: 10px;
+    max-width: 10px;
+    height: 14px;
+    margin: 0 8px 0 0;
+    align-self: center;
+    background-color: transparent;
+    background-image: url('project://database/Packages/ksp2redux.sdk/Controls/Assets/Theme/Sprites/dropdown-arrows.png?fileID=21300000&guid=c1b40be4e4feb5f4ab5973a3b0f202e4&type=3#dropdown-arrows');
+    -unity-background-scale-mode: scale-to-fit;
+    -unity-background-image-tint-color: rgb(122, 133, 153);
+}
+
+.ksp2-dropdown:hover > .unity-popup-field__input {
+    background-color: transparent;
+    -unity-background-image-tint-color: rgb(28, 28, 38);
+}
+
+.ksp2-dropdown:active > .unity-popup-field__input,
+.ksp2-dropdown.ksp2-dropdown--pressed > .unity-popup-field__input {
+    background-color: transparent;
+    -unity-background-image-tint-color: rgb(26, 41, 64);
+}
+
+.ksp2-dropdown:disabled > .unity-popup-field__input {
+    background-color: transparent;
+    -unity-background-image-tint-color: rgba(64, 64, 64, 0.6);
 }
 
 .unity-enum-field > .unity-enum-field__input {
@@ -900,23 +1075,11 @@
 }
 
 .unity-enum-field:focus .unity-base-field__label.unity-text-element {
-    color: rgb(192, 199, 213);
-}
-
-.unity-popup-field:hover > .unity-base-field__input.unity-popup-field__input.ksp2-dropdown-background {
-    background-color: transparent;
-    -unity-background-image-tint-color: rgba(0, 0, 10, 0.3);
 }
 
 .unity-enum-field:hover .unity-base-field__input.unity-enum-field__input {
     border-color: rgba(86, 90, 100, 1);
     background-color: rgba(0, 0, 10, 0.3);
-}
-
-.unity-popup-field:active > .unity-base-field__input.unity-popup-field__input.ksp2-dropdown-background,
-.unity-popup-field:focus > .unity-base-field__input.unity-popup-field__input.ksp2-dropdown-background {
-    background-color: transparent;
-    -unity-background-image-tint-color: rgba(28, 42, 64, 1);
 }
 
 .unity-enum-field:active .unity-base-field__input.unity-enum-field__input,
@@ -927,33 +1090,118 @@
 
 /* Dropdown list */
 
+.unity-base-dropdown {
+    transition-property: opacity;
+    transition-duration: 0.1s;
+}
+
+/* The control's own popup sizes to its rows, so the shared scroll view must not stretch to 100%. */
+.ksp2-dropdown-popup {
+    height: auto;
+}
+
+.ksp2-dropdown-popup .unity-scroll-view {
+    width: 100%;
+    height: auto;
+}
+
 .unity-base-dropdown > .unity-base-dropdown__container-outer {
     margin-top: 0;
-    border-radius: 8px;
+    padding: 0;
+    border-width: 0;
+    border-radius: 0;
+    max-height: 550px;
+    background-color: transparent;
+    background-image: url('project://database/Packages/ksp2redux.sdk/Assets/Theme/Sprites/frame-fill?fileID=21300000&guid=1f99bb986215ce04cb9c71b7636fe6fc&type=3#frame-fill');
+    -unity-slice-left: 12;
+    -unity-slice-right: 12;
+    -unity-slice-top: 12;
+    -unity-slice-bottom: 12;
+    -unity-background-scale-mode: stretch-to-fill;
+    -unity-background-image-tint-color: rgb(27, 31, 38);
+    transition-duration: 0.1s;
+    transition-property: -unity-background-image-tint-color;
 }
 
 .unity-base-dropdown > .unity-base-dropdown__container-outer > .unity-base-dropdown__container-inner {
-    padding: 2px;
+    padding: 4px;
+    border-width: 0;
+    border-radius: 0;
+    background-color: transparent;
+}
+
+.unity-base-dropdown .unity-scroll-view,
+.unity-base-dropdown .unity-scroll-view__content-viewport,
+.unity-base-dropdown .unity-scroll-view__content-container {
+    padding: 0;
+    border-radius: 0;
+    background-color: transparent;
 }
 
 /* Dropdown list item */
 
 .unity-base-dropdown .unity-base-dropdown__item {
-    margin: 2px;
-    border-radius: 8px;
+    margin: 0 0 4px 0;
+    padding: 0 2px;
+    min-height: 26px;
+    border-width: 0;
+    border-radius: 0;
+    background-color: transparent;
+    background-image: url('project://database/Packages/ksp2redux.sdk/Controls/Assets/Templates/Ksp2Dropdown/Textures/Frame-001.png?fileID=21300000&guid=6b0c47d2e3f14a5d9a7c85b1f2e34d68&type=3#Frame-001_0');
+    -unity-slice-left: 4;
+    -unity-slice-right: 4;
+    -unity-slice-top: 4;
+    -unity-slice-bottom: 4;
+    -unity-background-scale-mode: stretch-to-fill;
+    -unity-background-image-tint-color: rgba(46, 53, 64, 0);
+    transition-duration: 0.1s;
+    transition-property: -unity-background-image-tint-color;
 }
 
-.unity-base-dropdown .unity-base-dropdown__item:checked,
 .unity-base-dropdown .unity-base-dropdown__item:hover {
-    background-color: rgb(46, 53, 64);
+    background-color: transparent;
+    -unity-background-image-tint-color: rgb(46, 53, 64);
+}
+
+.unity-base-dropdown .unity-base-dropdown__item:checked {
+    background-color: transparent;
+    -unity-background-image-tint-color: rgb(57, 66, 80);
+}
+
+.unity-base-dropdown .unity-base-dropdown__item.selected {
+    background-color: transparent;
+    -unity-background-image-tint-color: rgb(57, 66, 80);
+}
+
+/* The list has no Toggle rows, so checked+hover is reproduced with the selected class. */
+.unity-base-dropdown .unity-base-dropdown__item.selected:hover,
+.unity-base-dropdown .unity-base-dropdown__item:checked:hover,
+.unity-base-dropdown .unity-base-dropdown__item.highlighted {
+    background-color: transparent;
+    -unity-background-image-tint-color: rgb(46, 53, 64);
+}
+
+.unity-base-dropdown .unity-base-dropdown__item > .unity-base-dropdown__item-content {
+    flex-grow: 1;
+    align-items: center;
 }
 
 .unity-base-dropdown .unity-base-dropdown__item > .unity-base-dropdown__item-content > .unity-base-dropdown__label {
     -unity-font-definition: var(--font-regular);
     -unity-text-generator: advanced;
-    -unity-text-auto-size: best-fit 8px 14px;
-    color: rgb(156, 162, 173);
-    padding: 4px 8px;
+    font-size: 15.84px;
+    -unity-text-auto-size: best-fit 12.32px 15.84px;
+    color: rgb(164, 170, 182) !important;
+    padding: 0 5px;
+    white-space: nowrap;
+}
+
+/* The default theme brightens the label on hover. The list keeps one text colour in every state. */
+.unity-base-dropdown .unity-base-dropdown__item:hover > .unity-base-dropdown__item-content > .unity-base-dropdown__label,
+.unity-base-dropdown .unity-base-dropdown__item:checked > .unity-base-dropdown__item-content > .unity-base-dropdown__label,
+.unity-base-dropdown .unity-base-dropdown__item.selected > .unity-base-dropdown__item-content > .unity-base-dropdown__label,
+.unity-base-dropdown .unity-base-dropdown__item.highlighted > .unity-base-dropdown__item-content > .unity-base-dropdown__label {
+    color: rgb(164, 170, 182) !important;
 }
 
 .unity-base-dropdown .unity-base-dropdown__item > .unity-base-dropdown__item-content > .unity-base-dropdown__checkmark {
@@ -1014,16 +1262,13 @@
 
 .oab-window-root {
     padding: 8px;
-    background-color: rgb(39, 43, 50);
+    background-color: rgb(33, 38, 46);
     border-left-width: 1px;
     border-right-width: 1px;
     border-top-width: 1px;
     border-bottom-width: 1px;
-    border-left-color: rgb(64, 67, 149);
-    border-right-color: rgb(64, 67, 149);
-    border-top-color: rgb(64, 67, 149);
-    border-bottom-color: rgb(64, 67, 149);
-    border-radius: 5px;
+    border-color: rgba(91, 95, 219, 0.4);
+    border-radius: 6px;
     color: rgb(230, 235, 244);
 }
 
@@ -1067,19 +1312,22 @@
 .oab-window-header-dashes {
     flex-grow: 1;
     flex-shrink: 1;
-    overflow: hidden;
-    font-size: 11px;
-    color: rgba(255, 255, 255, 0.2);
+    -unity-background-image-tint-color: #555966;
+    background-image: url("project://database/Packages/ksp2redux.sdk/Controls/Assets/Theme/Sprites/dash-slash.png?fileID=11400000&amp;guid=f761548ecea002143a7640af5a409481");
+    height: 8px;
+    background-size: 100% 4px;
+    background-repeat: repeat-x;
+    -unity-slice-type: tiled;
     margin-top: -3px;
     margin-right: 8px;
     padding: 0;
-    -unity-text-align: middle-right;
 }
 
 .oab-window-close-container {
     flex-grow: 0;
     align-items: flex-end;
     background-color: rgba(0, 0, 0, 0);
+    bottom: 1px;
 }
 
 .oab-window-content {
@@ -1116,7 +1364,11 @@
     padding: 2px;
     border-radius: 0;
     border-width: 0;
-    background-image: url('project://database/Packages/uitkforksp2.controls/Assets/Theme/Sprites/frame-border?fileID=21300000&guid=ba6e22273ed2e7c42867e7a84c655617&type=3#frame-border');
+    background-image: url('project://database/Packages/ksp2redux.sdk/Controls/Assets/Theme/Sprites/frame-black.png?fileID=21300000&guid=78e3689a88d4492caf19d9ec75afd63b&type=3#frame-black');
+    -unity-slice-left: 14;
+    -unity-slice-right: 14;
+    -unity-slice-top: 14;
+    -unity-slice-bottom: 14;
 }
 
 .oab-button.unity-text-element,
@@ -1124,42 +1376,66 @@
 .oab-button.unity-text-element:active,
 .oab-button.unity-text-element:focus {
     background-color: transparent;
-    -unity-background-image-tint-color: rgb(87, 95, 111);
+    -unity-background-image-tint-color: rgba(122, 133, 153, 0.4);
 }
 
-.oab-button.unity-text-element > .oab-button__inner {
-    flex-grow: 1;
+.oab-button__fill {
+    position: absolute;
+    top: 3px;
+    right: 3px;
+    bottom: 3px;
+    left: 3px;
+    background-image: url('project://database/Packages/ksp2redux.sdk/Controls/Assets/Theme/Sprites/frame-fill.png?fileID=21300000&guid=1f99bb986215ce04cb9c71b7636fe6fc&type=3#frame-fill');
+    -unity-slice-left: 12;
+    -unity-slice-right: 12;
+    -unity-slice-top: 12;
+    -unity-slice-bottom: 12;
     -unity-background-image-tint-color: rgb(189, 196, 209);
-    justify-content: center;
-    background-image: url('project://database/Packages/uitkforksp2.controls/Assets/Theme/Sprites/frame-fill?fileID=21300000&guid=1f99bb986215ce04cb9c71b7636fe6fc&type=3#frame-fill');
 }
 
-.oab-button.unity-text-element:hover > .oab-button__inner {
+.oab-button.unity-text-element:hover > .oab-button__fill {
     -unity-background-image-tint-color: rgb(214, 224, 255);
 }
 
-.oab-button.unity-text-element:active > .oab-button__inner {
+.oab-button.unity-text-element:active > .oab-button__fill {
     -unity-background-image-tint-color: rgb(191, 202, 235);
 }
 
+.oab-button__inner {
+    flex-grow: 1;
+    flex-direction: row;
+    align-items: center;
+    justify-content: center;
+}
+
+.oab-button__icon {
+    width: 16px;
+    height: 16px;
+    flex-shrink: 0;
+    margin-right: 8px;
+    -unity-background-scale-mode: scale-to-fit;
+    -unity-background-image-tint-color: rgb(34, 38, 46);
+}
+
 .oab-button.unity-text-element > .oab-button__inner > .oab-button__label {
+    flex-shrink: 1;
     color: rgb(34, 38, 46);
-    -unity-font-definition: url('project://database/Packages/uitkforksp2.controls/Assets/Theme/Fonts/SFPixelate/SFPixelate%20SDF.asset?fileID=11400000&amp;guid=b74cecddccdf00b47a63d040e8e3821a&type=2#SFPixelate SDF');
+    -unity-font-definition: url('project://database/Packages/ksp2redux.sdk/Controls/Assets/Theme/Fonts/SFPixelate/SFPixelate SDF.asset?fileID=11400000&amp;guid=b74cecddccdf00b47a63d040e8e3821a&type=2#SFPixelate SDF');
     -unity-font-style: bold;
     -unity-text-generator: advanced;
     -unity-text-auto-size: best-fit 8px 16px;
+    -unity-text-align: middle-center;
     height: 100%;
     padding-top: 6px;
     font-size: 16px;
-    position: absolute;
-    width: 100%;
+    white-space: nowrap;
 }
 
 .oab-button.unity-text-element.destructive {
     border-color: rgb(209, 173, 173);
 }
 
-.oab-button.unity-text-element.destructive > .oab-button__inner {
+.oab-button.unity-text-element.destructive > .oab-button__fill {
     -unity-background-image-tint-color: rgb(209, 173, 173);
 }
 
@@ -1167,7 +1443,7 @@
     border-color: rgb(209, 146, 146);
 }
 
-.oab-button.unity-text-element.destructive:hover > .oab-button__inner {
+.oab-button.unity-text-element.destructive:hover > .oab-button__fill {
     -unity-background-image-tint-color: rgb(209, 146, 146);
 }
 
@@ -1175,7 +1451,7 @@
     border-color: rgb(209, 119, 119);
 }
 
-.oab-button.unity-text-element.destructive:active > .oab-button__inner {
+.oab-button.unity-text-element.destructive:active > .oab-button__fill {
     -unity-background-image-tint-color: rgb(209, 119, 119);
 }
 
@@ -1183,7 +1459,7 @@
     border-color: rgb(188, 161, 255);
 }
 
-.oab-button.unity-text-element.active > .oab-button__inner {
+.oab-button.unity-text-element.active > .oab-button__fill {
     -unity-background-image-tint-color: rgb(188, 161, 255);
 }
 
@@ -1191,7 +1467,7 @@
     border-color: rgb(206, 190, 255);
 }
 
-.oab-button.unity-text-element.active:hover > .oab-button__inner {
+.oab-button.unity-text-element.active:hover > .oab-button__fill {
     -unity-background-image-tint-color: rgb(206, 190, 255);
 }
 
@@ -1199,31 +1475,31 @@
     border-color: rgb(150, 150, 150);
 }
 
-.oab-button.unity-text-element:disabled > .oab-button__inner {
+.oab-button.unity-text-element:disabled > .oab-button__fill {
     -unity-background-image-tint-color: rgb(152, 159, 166);
     color: rgb(60, 60, 60);
 }
 
 .unity-button.unity-text-element.oab-close-button {
     -unity-font-definition: url('project://database/Packages/uitkforksp2.controls/Assets/Theme/Fonts/SFPixelate/SFPixelate%20SDF.asset?fileID=11400000&amp;guid=b74cecddccdf00b47a63d040e8e3821a&type=2#SFPixelate SDF');
-    width: 24px;
-    height: 24px;
+    background-image: url("project://database/Packages/ksp2redux.sdk/Controls/Assets/Theme/Sprites/close-x-button.png?fileID=11400000&amp;guid=540d7d93eb3c35e4e83cf47052d46f11");
+    width: 16px;
+    height: 16px;
     padding: 0;
-    margin-right: -4px;
-    margin-top: -4px;
     font-size: 20px;
     -unity-text-auto-size: best-fit 8px 20px;
-    border-color: rgba(0, 0, 0, 0);
-    background-color: rgba(0, 0, 0, 0);
-    color: rgb(127, 133, 152);
+    border-color: transparent;
+    background-color: transparent;
+    -unity-background-image-tint-color: rgb(128, 134, 153);
+    transition-duration: 0s;
 }
 
 .unity-button.unity-text-element.oab-close-button:hover {
-    color: rgb(120, 21, 18);
+    -unity-background-image-tint-color: rgb(133, 14, 5);
 }
 
 .unity-button.unity-text-element.oab-close-button:active {
-    color: rgb(189, 26, 24);
+    -unity-background-image-tint-color: rgb(209, 22, 8);
 }
 
 
@@ -1235,10 +1511,6 @@
 .oab-text-field:hover > .unity-base-field__input.unity-base-text-field__input,
 .oab-text-field:active > .unity-base-field__input.unity-base-text-field__input,
 .oab-text-field:focus > .unity-base-field__input.unity-base-text-field__input {
-    border-radius: 8px;
-    border-width: 1px;
-    background-color: rgba(0, 0, 0, 0.113);
-    border-color: rgb(81, 89, 103);
     height: 28px;
     color: rgb(165, 171, 184);
     margin: 0;
@@ -1319,6 +1591,429 @@
     position: absolute;
     width: 100%;
     -unity-text-align: middle-center;
+}
+
+/* endregion */
+
+/* region ============ Generic Button ============ */
+
+.generic-button.unity-button {
+    position: relative;
+    flex-grow: 0;
+    min-height: 32px;
+    height: 32px;
+    flex-shrink: 0;
+    margin: 0;
+    padding: 0;
+    border-width: 0;
+    border-radius: 0;
+    background-color: rgba(0, 0, 0, 0) !important;
+    background-image: url('project://database/Packages/ksp2redux.sdk/Assets/Theme/Sprites/frame-fill?fileID=21300000&guid=1f99bb986215ce04cb9c71b7636fe6fc&type=3#frame-fill');
+    -unity-slice-left: 12;
+    -unity-slice-right: 12;
+    -unity-slice-top: 12;
+    -unity-slice-bottom: 12;
+    -unity-background-image-tint-color: rgba(0, 0, 0, 0.6);
+    transition-property: -unity-background-image-tint-color;
+    transition-duration: 0.05s;
+}
+
+.generic-button__content {
+    position: absolute;
+    top: 1px;
+    right: 1px;
+    bottom: 1px;
+    left: 1px;
+    flex-direction: row;
+    align-items: center;
+    justify-content: center;
+    padding: 4px;
+    background-image: url('project://database/Packages/uitkforksp2.controls/Assets/Theme/Sprites/frame-border?fileID=21300000&guid=ba6e22273ed2e7c42867e7a84c655617&type=3#frame-border');
+    -unity-slice-left: 12;
+    -unity-slice-right: 12;
+    -unity-slice-top: 12;
+    -unity-slice-bottom: 12;
+    -unity-background-image-tint-color: rgba(164, 170, 182, 0.4);
+}
+
+.generic-button__icon {
+    width: 25px;
+    height: 25px;
+    flex-shrink: 0;
+    margin-right: 5px;
+    -unity-background-image-tint-color: rgb(255, 255, 255);
+    -unity-background-scale-mode: scale-to-fit;
+}
+
+.generic-button__label {
+    flex-shrink: 1;
+    color: #ffffff;
+    -unity-font-definition: var(--font-extra-light);
+    padding: 0;
+    font-size: 14.08px;
+    -unity-text-align: middle-center;
+    -unity-text-auto-size: best-fit 10.56px 14.08px;
+    white-space: nowrap;
+}
+
+.generic-button.unity-button:hover {
+    background-color: rgba(0, 0, 0, 0) !important;
+    -unity-background-image-tint-color: rgba(0, 0, 0, 0.8);
+}
+
+.generic-button.unity-button:active {
+    background-color: rgba(0, 0, 0, 0) !important;
+    -unity-background-image-tint-color: rgba(91, 95, 219, 0.6);
+}
+
+/* endregion */
+
+/* region ============ LED Button ============ */
+
+.unity-button.unity-text-element.led-button {
+    position: relative;
+    min-width: 160px;
+    min-height: 60px;
+    height: auto;
+    margin: 0;
+    padding: 0;
+    border-width: 0;
+    border-radius: 0;
+    background-color: rgba(0, 0, 0, 0) !important;
+    background-image: none;
+}
+
+.led-button__physical {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    background-image: url('project://database/Packages/ksp2redux.sdk/Controls/Assets/Templates/LedButton/Textures/BTN-physical.png?fileID=21300000&guid=93330dc43c9d48cba883fb85c294f4cc&type=3#BTN-physical_0');
+    -unity-slice-left: 10;
+    -unity-slice-right: 10;
+    -unity-slice-top: 12;
+    -unity-slice-bottom: 10;
+    -unity-background-scale-mode: stretch-to-fill;
+    -unity-background-image-tint-color: rgb(255, 213, 79);
+    transition-property: -unity-background-image-tint-color;
+    transition-duration: 0.1s;
+}
+
+.led-button:hover > .led-button__physical,
+.led-button:active > .led-button__physical {
+    -unity-background-image-tint-color: rgb(192, 156, 0);
+}
+
+.led-button.selected > .led-button__physical,
+.led-button.selected:hover > .led-button__physical,
+.led-button.selected:active > .led-button__physical {
+    -unity-background-image-tint-color: rgb(255, 208, 0);
+}
+
+.led-button:disabled > .led-button__physical {
+    -unity-background-image-tint-color: rgb(214, 214, 214);
+}
+
+.led-button__warning {
+    position: absolute;
+    top: 1.5px;
+    right: 0.5px;
+    bottom: 1.5px;
+    left: 0.5px;
+    overflow: hidden;
+}
+
+.led-button__warning-fill {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    display: none;
+    background-image: url('project://database/Packages/ksp2redux.sdk/Assets/Theme/Sprites/frame-fill?fileID=21300000&guid=1f99bb986215ce04cb9c71b7636fe6fc&type=3#frame-fill');
+    -unity-slice-left: 12;
+    -unity-slice-right: 12;
+    -unity-slice-top: 12;
+    -unity-slice-bottom: 12;
+    -unity-background-scale-mode: stretch-to-fill;
+    -unity-background-image-tint-color: rgba(209, 22, 8, 1);
+}
+
+.led-button__warning-mask {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    overflow: hidden;
+}
+
+.led-button__warning-tile {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 5px;
+    background-image: url('project://database/Packages/ksp2redux.sdk/Controls/Assets/Templates/LedButton/Textures/Tile-Diag-007.png?fileID=21300000&guid=019060c81fea41cf9032a4c78485f230&type=3#Tile-Diag-007_0');
+    background-size: 12px 12px;
+    background-repeat: repeat-y;
+    -unity-background-image-tint-color: rgba(4, 0, 46, 0.8);
+}
+
+.led-button__warning-tile.left {
+    left: 0;
+}
+
+.led-button__warning-tile.right {
+    right: 0;
+}
+
+.led-button__border {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    background-image: url('project://database/Packages/uitkforksp2.controls/Assets/Theme/Sprites/frame-border?fileID=21300000&guid=ba6e22273ed2e7c42867e7a84c655617&type=3#frame-border');
+    -unity-slice-left: 12;
+    -unity-slice-right: 12;
+    -unity-slice-top: 12;
+    -unity-slice-bottom: 12;
+    -unity-background-scale-mode: stretch-to-fill;
+    -unity-background-image-tint-color: rgba(16, 17, 20, 0.992);
+}
+
+.led-button__pattern {
+    position: absolute;
+    right: 12px;
+    bottom: 8px;
+    left: 12px;
+    height: 8px;
+    background-image: url('project://database/Packages/ksp2redux.sdk/Controls/Assets/Templates/LedButton/Textures/TILE-Mesh.png?fileID=21300000&guid=2f43c005d16946e58b9f2da021f85b62&type=3#TILE-Mesh_0');
+    background-size: 16px 16px;
+    -unity-slice-bottom: 2;
+    -unity-slice-type: tiled;
+    -unity-background-scale-mode: scale-to-fit;
+    background-repeat: repeat;
+    -unity-background-image-tint-color: rgb(0, 0, 0);
+}
+
+.led-button__label {
+    position: absolute;
+    left: 12px;
+    top: 50%;
+    width: 136px;
+    height: 36px;
+    translate: 0 -24px;
+    margin: 0;
+    padding: 0 0 2px 0;
+    color: rgba(16, 17, 20, 0.992);
+    -unity-font-definition: var(--font-title-big);
+    font-size: 35.2px;
+    -unity-text-generator: advanced;
+    -unity-text-auto-size: best-fit 15.4px 35.2px;
+    -unity-text-align: middle-left;
+    white-space: normal;
+}
+
+.led-button__backing {
+    position: absolute;
+    top: 8px;
+    right: 11px;
+    width: 40px;
+    height: 32px;
+    background-image: url('project://database/Packages/ksp2redux.sdk/Controls/Assets/Templates/LedButton/Textures/Tile-Pixel-002-Notch.png?fileID=21300000&guid=43c921e5a5764b65bfa15742ee7ad9cc&type=3#Tile-Pixel-002-Notch_0');
+    -unity-slice-left: 4;
+    -unity-slice-right: 4;
+    -unity-slice-top: 4;
+    -unity-slice-bottom: 4;
+    -unity-background-scale-mode: stretch-to-fill;
+    -unity-background-image-tint-color: rgb(0, 0, 0);
+}
+
+.led-button__icon-area {
+    position: absolute;
+    top: 8px;
+    right: 11px;
+    width: 40px;
+    height: 32px;
+}
+
+.led-button__icon-shade,
+.led-button__icon {
+    position: absolute;
+    top: 4px;
+    left: 8px;
+    width: 24px;
+    height: 24px;
+    -unity-background-scale-mode: stretch-to-fill;
+}
+
+.led-button__icon-shade {
+    -unity-background-image-tint-color: rgba(255, 208, 0, 1);
+}
+
+.led-button__icon {
+    -unity-background-image-tint-color: rgba(255, 213, 79, 1);
+}
+
+.led-button__disabled-overlay {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    background-image: url('project://database/Packages/ksp2redux.sdk/Controls/Assets/Templates/LedButton/Textures/Tile-Diag-002.png?fileID=21300000&guid=163564407a4e49c9a1b16f83a820ec29&type=3#Tile-Diag-002_0');
+    -unity-background-repeat: repeat;
+    -unity-background-scale-mode: stretch-to-fill;
+    -unity-background-image-tint-color: rgba(16, 17, 20, 0);
+    transition-property: -unity-background-image-tint-color;
+    transition-duration: 0.1s;
+}
+
+.led-button:disabled > .led-button__disabled-overlay {
+    -unity-background-image-tint-color: rgba(16, 17, 20, 0.992);
+}
+
+/* endregion */
+
+/* region ============ Bracket Button ============ */
+
+.unity-button.unity-text-element.bracket-button {
+    position: relative;
+    min-height: 40px;
+    height: 40px;
+    flex-shrink: 0;
+    margin: 0;
+    padding: 0;
+    border-width: 0;
+    border-radius: 0;
+    background-color: rgba(0, 0, 0, 0) !important;
+    background-image: none;
+    color: rgb(255, 255, 255);
+}
+
+.bracket-button__fill {
+    position: absolute;
+    top: 1px;
+    right: 0;
+    bottom: 1px;
+    left: 0;
+    background-image: url('project://database/Packages/ksp2redux.sdk/Controls/Assets/Templates/BracketButton/Textures/Fill-4px-Radius.png?fileID=21300000&guid=77a1d1ec8ec0491a9dbf13d6e8bd4b6b&type=3#Fill-4px-Radius_0');
+    -unity-slice-left: 8;
+    -unity-slice-right: 8;
+    -unity-slice-top: 8;
+    -unity-slice-bottom: 8;
+    -unity-background-scale-mode: stretch-to-fill;
+    -unity-background-image-tint-color: rgba(204, 255, 190, 1);
+    transition-property: top;
+    transition-duration: 0.01s;
+    transition-timing-function: ease-out;
+}
+
+.bracket-button__border {
+    position: absolute;
+    top: 0px;
+    right: -1px;
+    bottom: 0px;
+    left: -1px;
+    background-image: url('project://database/Packages/ksp2redux.sdk/Controls/Assets/Templates/BracketButton/Textures/Border-4px-Radius.png?fileID=21300000&guid=520eeea2918f4d08b623274ab48e15fa&type=3#Border-4px-Radius_0');
+    -unity-slice-left: 8;
+    -unity-slice-right: 8;
+    -unity-slice-top: 8;
+    -unity-slice-bottom: 8;
+    -unity-background-scale-mode: stretch-to-fill;
+    -unity-background-image-tint-color: rgba(0, 153, 0, 1);
+}
+
+.bracket-button__bottom-border {
+    position: absolute;
+    top: 0.5px;
+    right: 0;
+    bottom: 0.5px;
+    left: 0;
+    translate: 0 0.5px;
+    background-image: url('project://database/Packages/ksp2redux.sdk/Controls/Assets/Templates/BracketButton/Textures/Border-Bottom-4px-Radius.png?fileID=21300000&guid=3ec5369edc4c444b9c70e6d52b21143c&type=3#Border-Bottom-4px-Radius_0');
+    -unity-slice-left: 8;
+    -unity-slice-right: 8;
+    -unity-slice-top: 0;
+    -unity-slice-bottom: 15.5;
+    -unity-background-scale-mode: stretch-to-fill;
+    -unity-background-image-tint-color: rgba(0, 153, 0, 0);
+}
+
+.bracket-button.unity-button:hover > .bracket-button__fill > .bracket-button__border > .bracket-button__bottom-border {
+    -unity-background-image-tint-color: rgba(0, 153, 0, 1);
+}
+
+.bracket-button.unity-button:hover > .bracket-button__fill {
+    top: -1px;
+}
+
+.bracket-button.unity-button:hover > .bracket-button__content {
+    top: 0;
+}
+
+.bracket-button.unity-button:active > .bracket-button__fill > .bracket-button__border > .bracket-button__bottom-border {
+    -unity-background-image-tint-color: rgba(0, 153, 0, 0);
+}
+
+.bracket-button.unity-button:active > .bracket-button__fill {
+    top: 1px;
+}
+
+.bracket-button.unity-button:active > .bracket-button__content {
+    top: 2px;
+}
+
+.bracket-button__bracket {
+    position: absolute;
+    top: 6px;
+    right: 8px;
+    bottom: 6px;
+    left: 8px;
+    background-image: url('project://database/Packages/ksp2redux.sdk/Controls/Assets/Templates/BracketButton/Textures/Border-Bracket-2x.png?fileID=21300000&guid=5f8d4c161c114f53af773c077e39b78b&type=3#Border-Bracket-2x_0');
+    -unity-slice-left: 12;
+    -unity-slice-right: 12;
+    -unity-slice-top: 12;
+    -unity-slice-bottom: 12;
+    -unity-background-scale-mode: stretch-to-fill;
+    -unity-background-image-tint-color: rgba(0, 211, 0, 1);
+}
+
+.bracket-button__content {
+    position: absolute;
+    top: 2px;
+    right: 21px;
+    bottom: 0;
+    left: 21px;
+    flex-direction: row;
+    align-items: center;
+    justify-content: center;
+    padding-bottom: 2px;
+    background-color: rgba(0, 0, 0, 0);
+}
+
+.bracket-button__icon {
+    width: 16px;
+    height: 16px;
+    margin-right: 8px;
+    flex-shrink: 0;
+    -unity-background-scale-mode: stretch-to-fill;
+    -unity-background-image-tint-color: rgba(0, 153, 0, 1);
+}
+
+.bracket-button__label {
+    flex-grow: 0;
+    flex-shrink: 1;
+    color: rgb(9, 9, 11);
+    -unity-font-definition: var(--font-extra-light);
+    -unity-font-style: bold;
+    font-size: 14.08px;
+    letter-spacing: -8px;
+    -unity-text-align: middle-center;
+    -unity-text-auto-size: best-fit 8.8px 14.08px;
+    white-space: nowrap;
 }
 
 /* endregion */
@@ -1499,9 +2194,10 @@
     position: absolute;
     right: 6px;
     bottom: 6px;
-    width: 8px;
-    height: 8px;
+    width: 6px;
+    height: 6px;
     background-image: url('project://database/Packages/uitkforksp2.controls/Assets/Theme/Sprites/resize-handle.png?fileID=21300000&guid=f7dffbf299f76974fbad8b1ffbbec363&type=3#resize-handle');
+    -unity-background-image-tint-color: #E4E6EB;
     -unity-background-scale-mode: scale-to-fit;
 }
 
