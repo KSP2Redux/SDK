@@ -1086,6 +1086,13 @@
     width: 100%;
 }
 
+/* Neue Pixel Sans has shorter capitals than SF Pixelate at the same point size. */
+.oab-button.unity-text-element > .oab-button__inner > .oab-button__label.oab-button__label--cyrillic {
+    -unity-text-auto-size: best-fit 8px 20px;
+    padding-top: 2px;
+    padding-bottom: 2px;
+}
+
 .oab-button.unity-text-element.destructive {
     border-color: rgb(209, 173, 173);
 }
