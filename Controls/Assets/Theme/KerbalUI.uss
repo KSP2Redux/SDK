@@ -990,6 +990,11 @@
     flex-shrink: 0;
 }
 
+/* Line layout includes the descent of the Fusion Pixel fallback, even for a mixed title. */
+.oab-window-header-title.localized-cjk {
+    translate: 0 -2px;
+}
+
 .oab-window-header-title--compact {
     letter-spacing: 8;
 }
@@ -1084,6 +1089,12 @@
     font-size: 16px;
     position: absolute;
     width: 100%;
+}
+
+/* Fusion Pixel fills more of the line above and below the baseline than SF Pixelate. */
+.oab-button.unity-text-element.localized-cjk > .oab-button__inner > .oab-button__label {
+    padding-top: 4px;
+    padding-bottom: 5px;
 }
 
 /* Neue Pixel Sans has shorter capitals than SF Pixelate at the same point size. */
