@@ -92,10 +92,7 @@ namespace Ksp2UnityTools.Editor.Modding.Thunderkit
                     }
 
                     if (!string.IsNullOrEmpty(result.Error))
-                    {
-                        pipeline.Log(LogLevel.Error, result.Error);
-                        continue;
-                    }
+                        throw new InvalidOperationException($"Could not build Addressables for '{datum.mod.id}': {result.Error}");
 
                     KSP2UnityTools.CopyDirectory("Library/com.unity.addressables/aa/Windows", outputFolder, true);
                 }

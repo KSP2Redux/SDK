@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using UnityEditor;
 using UnityEngine;
 using UnityEngine.Serialization;
 
@@ -13,6 +14,12 @@ namespace Ksp2UnityTools.Editor
         public string savedModAddressablesPath = "";
         public string savedKsp2Path = "";
         public string[] gameLaunchArguments = { "-popupwindow" };
+
+        // InitializeOnLoad runs before the first import. Touching the manager then caches a null
+        // settings asset for the whole session, even when the project already has the file.
+        [InitializeOnLoadMethod]
+        private static void InitializeAfterImport() =>
+            EditorApplication.delayCall += () => KSP2UnityToolsManager.Initialize();
 
         public void AddIgnoredFile(string file)
         {

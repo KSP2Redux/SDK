@@ -35,6 +35,19 @@ namespace Ksp2UnityTools.Editor.Modding
         /// </summary>
         public const string EditorTestingFolder = "Assets/Mods/__Testing~";
 
+        internal const string PLAYER_PIPELINE = "Build for Player";
+
+        internal static string PlayerTestingFolder
+        {
+            get
+            {
+                string game = ThunderKitSetting.GetOrCreateSettings<ThunderKitSettings>().GamePath;
+                if (string.IsNullOrWhiteSpace(game))
+                    throw new InvalidOperationException("Select a game in ThunderKit settings before building for the player.");
+                return Path.GetFullPath(Path.Combine(game, "mods", "__Testing"));
+            }
+        }
+
         private static string[] _precompiledReferences;
 
         /// <inheritdoc />
@@ -543,7 +556,7 @@ namespace Ksp2UnityTools.Editor.Modding
             string pipelinesFolder = Folder + "/Pipelines";
             string buildForEditor = pipelinesFolder + "/Build for Editor.asset";
             string buildForEditorManifest = pipelinesFolder + "/Build for Editor Manifest.asset";
-            string buildForPlayer = pipelinesFolder + "/Build for Player.asset";
+            string buildForPlayer = $"{pipelinesFolder}/{PLAYER_PIPELINE}.asset";
             string buildForPlayerManifest = pipelinesFolder + "/Build for Player Manifest.asset";
             string deployToZipFile = pipelinesFolder + "/Deploy to Zip File.asset";
             string deployToZipFileManifest = pipelinesFolder + "/Deploy to Zip File Manifest.asset";
@@ -574,7 +587,7 @@ namespace Ksp2UnityTools.Editor.Modding
             }
 
             GeneratePipeline(
-                $"{ThunderKitSetting.GetOrCreateSettings<ThunderKitSettings>().GamePath}/mods/__Testing/{id}",
+                $"<GamePath>/mods/__Testing/{id}",
                 buildForPlayerManifest,
                 buildForPlayer,
                 "Editor",

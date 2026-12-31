@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using Ksp2UnityTools.Editor.Modding;
+using Ksp2UnityTools.Editor.Modding.Thunderkit;
 using ThunderKit.Core.Data;
 using ThunderKit.Core.Pipelines;
 using ThunderKit.Core.Utilities;
@@ -25,7 +26,6 @@ namespace Ksp2UnityTools.Editor
     /// On load it creates or loads the SDK's settings asset and, outside Redux itself, copies in the boot scene and the
     /// game import asset a mod project needs, and points scripts still referenced through Assembly-CSharp at Ksp2Redux.
     /// </remarks>
-    [InitializeOnLoad]
     public static class KSP2UnityToolsManager
     {
         private const string BootKspSceneFileName = "boot-ksp.unity";
@@ -65,12 +65,7 @@ namespace Ksp2UnityTools.Editor
                 Settings = AssetDatabase.LoadAssetAtPath<KSP2UnityToolsSettings>(SettingsAssetPath);
             }
 
-            EditorApplication.delayCall += RelinkAddressablesSettings;
-
 #if !REDUX
-
-            EditorApplication.delayCall += RetargetLegacyScriptReferences;
-
             if (ResolveBootKspScenePath() == null)
             {
                 File.Copy(
@@ -90,6 +85,14 @@ namespace Ksp2UnityTools.Editor
                 );
             }
 
+#endif
+        }
+
+        internal static void Initialize()
+        {
+            RelinkAddressablesSettings();
+#if !REDUX
+            RetargetLegacyScriptReferences();
 #endif
         }
 
@@ -295,17 +298,25 @@ namespace Ksp2UnityTools.Editor
         public static async Task TestModsInBuiltGame(params Mod[] mods)
         {
             var settings = ThunderKitSetting.GetOrCreateSettings<ThunderKitSettings>();
-            string testingFolder = Path.Combine(settings.GamePath, "mods/__Testing");
+            string testingFolder = Mod.PlayerTestingFolder;
+            var builds = new List<(Pipeline Pipeline, string Path)>();
+            foreach (Mod mod in mods)
+            {
+                string path = $"{mod.Folder}/Pipelines/{Mod.PLAYER_PIPELINE}.asset";
+                var pipeline = AssetDatabase.LoadAssetAtPath<Pipeline>(path);
+                if (pipeline == null || pipeline.manifest == null)
+                    throw new FileNotFoundException($"Missing player pipeline or manifest at {path}. Refresh ThunderKit on the mod.");
+                StageFolder.ValidatePlayerPaths(pipeline, testingFolder);
+                builds.Add((pipeline, path));
+            }
+
             if (Directory.Exists(testingFolder))
             {
                 Directory.Delete(testingFolder, true);
             }
 
-            foreach (Mod mod in mods)
-            {
-                string buildPipeline = mod.Folder + "/Pipelines/Build for Player.asset";
-                await ExecuteOrThrow(AssetDatabase.LoadAssetAtPath<Pipeline>(buildPipeline), buildPipeline);
-            }
+            foreach (var build in builds)
+                await ExecuteOrThrow(build.Pipeline, build.Path);
 
             var info = new ProcessStartInfo
             {
