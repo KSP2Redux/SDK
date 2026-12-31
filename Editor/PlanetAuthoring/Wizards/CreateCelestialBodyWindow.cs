@@ -7,7 +7,9 @@ using KSP.Rendering;
 using KSP.Rendering.Planets;
 using KSP.Sim.Definitions;
 using Ksp2UnityTools.Editor.API;
+using Ksp2UnityTools.Editor.LinkedAddressables;
 using Ksp2UnityTools.Editor.Modding;
+using Ksp2UnityTools.Editor.PlanetAuthoring.Inspectors.Planet;
 using Ksp2UnityTools.Editor.PlanetAuthoring.Tools;
 using Ksp2UnityTools.Editor.ScriptableObjects;
 using Redux.CelestialBody;
@@ -47,7 +49,7 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Wizards
         private static readonly Color OkColor = new(0.4f, 0.8f, 0.4f);
         private static readonly Color ErrorColor = new(0.85f, 0.45f, 0.3f);
 
-        private enum BodyType { SolidSurface, GasGiant, Star }
+        internal enum BodyType { SolidSurface, GasGiant, Star }
 
         private static readonly (BodyType Type, string Label)[] BodyTypeOptions =
         {
@@ -118,6 +120,9 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Wizards
             GameObject localPrefab = !string.IsNullOrEmpty(simulationKey)
                 ? AssetDatabase.LoadAssetAtPath<GameObject>(folder + "/" + simulationKey)
                 : null;
+
+            if (!EditorSceneManager.EnsureUntitledSceneHasBeenSaved("Save the untitled scene before opening the authoring scene alongside it."))
+                return;
 
             CreateAuthoringScene(scenePath, scaledPrefab, localPrefab);
             AssetDatabase.SaveAssets();
@@ -250,6 +255,10 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Wizards
             string preview = $"Will create folder {folder} with:\n  {PlanetAuthoringNaming.ScaledPrefab(key)}\n  {PlanetAuthoringNaming.ScaledMaterial(key)}";
             if (solid)
                 preview += $"\n  {PlanetAuthoringNaming.LocalPrefab(key)}\n  {PlanetAuthoringNaming.LocalMaterial(key)}\n  {PlanetAuthoringNaming.PqsData(key)}\n  {PlanetAuthoringNaming.ScienceRegions(key)}";
+            else if (CurrentBodyType() == BodyType.Star)
+                preview += "\nUses Kerbol's mesh, material, light and flare settings. Set the star's position under General > Galaxy.";
+            else
+                preview += "\nUses Jool's scaled mesh and material. Add an atmosphere in Environment.";
             _statusLabel.text = preview;
             _statusLabel.style.color = OkColor;
             _createButton.SetEnabled(true);
@@ -277,12 +286,17 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Wizards
         // Throws on a creation error after rolling back the assets it produced.
         private static bool CreateAssets(string key, string parentFolder, BodyType type)
         {
+            string folder = parentFolder + "/" + key;
+            if (!IsValidKey(key) || Directory.Exists(folder) || File.Exists(folder))
+                throw new InvalidOperationException($"Choose an unused body key in '{parentFolder}'.");
+            if (!EditorSceneManager.EnsureUntitledSceneHasBeenSaved("Save the untitled scene before creating a celestial body alongside it."))
+                return false;
+
             if (!TryResolveShaders(type, out Shader localShader, out Shader scaledShader))
                 return false;
             if (!TryResolveLayers(type, out int scaledLayer, out int localLayer))
                 return false;
 
-            string folder = parentFolder + "/" + key;
             var createdPaths = new List<string>();
             bool succeeded = false;
 
@@ -291,24 +305,28 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Wizards
                 string folderGuid = AssetDatabase.CreateFolder(parentFolder, key);
                 if (string.IsNullOrEmpty(folderGuid))
                     throw new InvalidOperationException($"Could not create folder '{folder}'.");
-                createdPaths.Add(folder);
+                string createdFolder = AssetDatabase.GUIDToAssetPath(folderGuid);
+                createdPaths.Add(createdFolder);
+                if (createdFolder != folder)
+                    throw new InvalidOperationException($"Could not create the requested folder '{folder}'.");
 
                 bool solid = type == BodyType.SolidSurface;
-                Material scaledMaterial = CreateScaledMaterial(key, folder, scaledShader, createdPaths);
                 Material localMaterial = solid ? CreateLocalMaterial(key, folder, localShader, createdPaths) : null;
                 PQSData pqsData = solid ? CreatePqsData(key, folder, localMaterial, createdPaths) : null;
                 PQSDecalData decalData = solid ? CreatePqsDecalData(key, folder, createdPaths) : null;
                 if (solid)
                     CreateScienceRegionData(key, folder, createdPaths);
 
-                GameObject scaledPrefab = CreateScaledPrefab(key, folder, type, scaledMaterial, scaledLayer, createdPaths);
+                GameObject scaledPrefab = CreateScaledPrefab(key, folder, type, scaledShader, scaledLayer, createdPaths);
                 GameObject localPrefab = solid ? CreateLocalPrefab(key, folder, pqsData, decalData, localLayer, createdPaths) : null;
-
-                RegisterAddressables(scaledPrefab, localPrefab, key);
 
                 string scenePath = folder + "/" + PlanetAuthoringNaming.Scene(key);
                 CreateAuthoringScene(scenePath, scaledPrefab, localPrefab);
                 createdPaths.Add(scenePath);
+
+                RegisterAddressables(scaledPrefab, localPrefab, key);
+                if (AddressableKeyLookup.GetKey(scaledPrefab) != null)
+                    BodyJsonExport.Save(scaledPrefab.GetComponent<CoreCelestialBodyData>());
 
                 AssetDatabase.SaveAssets();
                 AssetDatabase.Refresh();
@@ -353,10 +371,10 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Wizards
 
         private static bool TryResolveShaders(BodyType type, out Shader localShader, out Shader scaledShader)
         {
-            scaledShader = Shader.Find(PlanetAuthoringShaders.Scaled);
+            scaledShader = type == BodyType.SolidSurface ? Shader.Find(PlanetAuthoringShaders.Scaled) : null;
             localShader = type == BodyType.SolidSurface ? Shader.Find(LocalShaderName) : null;
 
-            if (scaledShader == null)
+            if (type == BodyType.SolidSurface && scaledShader == null)
             {
                 EditorUtility.DisplayDialog(
                     "Shader missing",
@@ -392,9 +410,10 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Wizards
             AssetDatabase.Refresh();
         }
 
-        private static Material CreateScaledMaterial(string key, string folder, Shader shader, List<string> createdPaths)
+        private static Material CreateScaledMaterial(string key, string folder, Shader shader, GameObject template, List<string> createdPaths)
         {
-            Material mat = new(shader) { name = $"{key}_Scaled" };
+            Material mat = template == null ? new Material(shader) : new Material(template.GetComponent<MeshRenderer>().sharedMaterial);
+            mat.name = $"{key}_Scaled";
             string path = folder + "/" + PlanetAuthoringNaming.ScaledMaterial(key);
             AssetDatabase.CreateAsset(mat, path);
             createdPaths.Add(path);
@@ -477,28 +496,40 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Wizards
             return data;
         }
 
-        private static GameObject CreateScaledPrefab(string key, string folder, BodyType type, Material scaledMaterial, int scaledLayer, List<string> createdPaths)
+        internal static GameObject CreateScaledPrefab(string key, string folder, BodyType type, Shader scaledShader, int scaledLayer, List<string> createdPaths)
         {
+            bool solid = type == BodyType.SolidSurface;
+            bool star = type == BodyType.Star;
+            GameObject template = solid ? null : GetScaledTemplate(star ? "Kerbol" : "Jool");
+            Material scaledMaterial = CreateScaledMaterial(key, folder, scaledShader, template, createdPaths);
             GameObject temp = new(PlanetAuthoringNaming.ScaledGameObject(key));
             try
             {
                 temp.layer = scaledLayer;
                 CoreCelestialBodyData coreData = temp.AddComponent<CoreCelestialBodyData>();
-                bool solid = type == BodyType.SolidSurface;
-                coreData.Core.data = new CelestialBodyData
+                var data = new CelestialBodyData
                 {
                     bodyName = key,
-                    isStar = type == BodyType.Star,
+                    isStar = star,
                     hasSolidSurface = solid,
+                    HasLocalSpace = solid,
+                    hasOcean = false,
+                    hasAtmosphere = false,
+                    SphereOfInfluenceCalculationType = (int)(star
+                        ? SphereOfInfluenceCalculationType.ChildOfGalacticOrigin
+                        : SphereOfInfluenceCalculationType.ChildOfBody),
                     assetKeyScaled = PlanetAuthoringNaming.ScaledPrefab(key),
                     assetKeySimulation = solid ? PlanetAuthoringNaming.LocalPrefab(key) : null,
                 };
+                coreData.Data = data;
 
                 // Authoring-facing components first (Lighting + PostProcess data the artist tunes),
                 // then the autogenerated mesh / renderer / collider / shader-swap that the baker
                 // overwrites on every bake.
                 var lighting = temp.AddComponent<CelestialBodyLighting>();
                 lighting.Data = new CelestialBodyLightingData();
+                if (star)
+                    CopyStarLighting(template, lighting, key);
                 var postProcess = temp.AddComponent<CelestialBodyPostProcess>();
                 string postProcessPath = folder + "/" + PlanetAuthoringNaming.PostProcessData(key);
                 var postProcessData = ScriptableObject.CreateInstance<PostProcessData>();
@@ -506,11 +537,20 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Wizards
                 createdPaths.Add(postProcessPath);
                 postProcess.Data = postProcessData;
 
-                temp.AddComponent<MeshFilter>();
+                var filter = temp.AddComponent<MeshFilter>();
+                if (template != null)
+                {
+                    // Scaled-only bodies have no terrain baker. Keep the linked mesh and its physical scale together.
+                    CelestialBodyData source = template.GetComponent<CoreCelestialBodyData>().Data;
+                    data.radius = source.radius;
+                    data.gravityASL = source.gravityASL;
+                    data.rotationPeriod = source.rotationPeriod;
+                    filter.sharedMesh = template.GetComponent<MeshFilter>().sharedMesh;
+                }
                 MeshRenderer renderer = temp.AddComponent<MeshRenderer>();
                 renderer.sharedMaterial = scaledMaterial;
                 SphereCollider scaledCollider = temp.AddComponent<SphereCollider>();
-                scaledCollider.radius = BodySurfaceBakerOperation.AuthoredRadius;
+                scaledCollider.radius = template != null ? template.GetComponent<SphereCollider>().radius : BodySurfaceBakerOperation.AuthoredRadius;
                 temp.AddComponent<CelestialScaledMaterialReplacer>();
 
                 string path = folder + "/" + PlanetAuthoringNaming.ScaledPrefab(key);
@@ -523,6 +563,37 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Wizards
                 if (temp != null)
                     DestroyImmediate(temp);
             }
+        }
+
+        private static GameObject GetScaledTemplate(string body)
+        {
+            string address = PlanetAuthoringNaming.ScaledPrefab(body);
+#if REDUX
+            GameObject prefab = AddressableKeyLookup.GetPrefab(address);
+#else
+            string path = LinkedAddressableAssetUtility.CreateLink(address, typeof(GameObject));
+            GameObject prefab = AssetDatabase.LoadAssetAtPath<GameObject>(path);
+#endif
+            if (prefab == null || !prefab.TryGetComponent(out MeshFilter mesh) || mesh.sharedMesh == null ||
+                !prefab.TryGetComponent(out MeshRenderer renderer) || renderer.sharedMaterial == null)
+                throw new InvalidOperationException($"Could not load the mesh and material from '{address}'. Check the selected game and reimport its catalog.");
+
+            return prefab;
+        }
+
+        private static void CopyStarLighting(GameObject template, CelestialBodyLighting lighting, string key)
+        {
+            var source = template.GetComponent<CelestialBodyLensFlare>();
+            if (source == null || source.flare == null || source.flare._Atlas == null || source.flare.Elements.Count == 0)
+                throw new InvalidOperationException($"'{template.name}' has no usable star flare. Check the selected game's linked assets.");
+
+            EditorUtility.CopySerialized(template.GetComponent<CelestialBodyLighting>(), lighting);
+            var lens = lighting.gameObject.AddComponent<CelestialBodyLensFlare>();
+            EditorUtility.CopySerialized(source, lens);
+            // Clone the child so Unity remaps its element owners. The atlas stays shared with the game's batch.
+            lens.flare = Instantiate(source.flare, lighting.transform, false);
+            lens.flare.name = $"LensFlare.{key}.Flight";
+            lens.flare.FlareBatches = Array.Empty<ProFlareBatch>();
         }
 
         private static GameObject CreateLocalPrefab(string key, string folder, PQSData pqsData, PQSDecalData decalData, int localLayer, List<string> createdPaths)
@@ -590,8 +661,15 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Wizards
                 }
             }
 
-            EditorSceneManager.SaveScene(authoringScene, scenePath);
-            EditorSceneManager.CloseScene(authoringScene, true);
+            try
+            {
+                if (!EditorSceneManager.SaveScene(authoringScene, scenePath))
+                    throw new IOException($"Could not save '{scenePath}'.");
+            }
+            finally
+            {
+                EditorSceneManager.CloseScene(authoringScene, true);
+            }
         }
 
         private static void RegisterAddressables(GameObject scaled, GameObject local, string key)

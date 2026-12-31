@@ -383,11 +383,6 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Inspectors.Planet
 
         private void RefreshGalaxyChip()
         {
-            bool applies = Context.BodyClass != BodyClassFlags.Star;
-            Show(_galaxyChip, applies);
-            if (!applies)
-                return;
-
             GameObject prefab = Context.ScaledPrefabAsset();
             CelestialBodyOrbitAuthoring orbit = prefab != null ? AuthoringSidecars.FindOrbit(prefab) : null;
             GalaxyEntryState state = GalaxyEntry.GetState(orbit);

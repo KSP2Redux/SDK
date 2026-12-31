@@ -60,8 +60,10 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Inspectors.Planet
 
             view.AddTabRefresh(() =>
             {
-                PlanetInspectorView.SetShown(content.Q("section-star"), context.BodyClass == BodyClassFlags.Star);
-                PlanetInspectorView.SetShown(content.Q("section-orbit"), context.BodyClass != BodyClassFlags.Star);
+                bool star = context.BodyClass == BodyClassFlags.Star;
+                PlanetInspectorView.SetShown(content.Q("section-star"), star);
+                content.Q<Foldout>("section-orbit").text = star ? "Galaxy" : "Orbit";
+                content.Q<Button>("orbit-create").text = star ? "Set Up Star Position" : "Set Up Orbit";
                 PlanetInspectorView.SetShown(content.Q("terrain-heights"), context.BodyClass == BodyClassFlags.SolidSurface);
             });
         }
@@ -97,7 +99,7 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Inspectors.Planet
             {
                 if (prefab == null)
                 {
-                    view.SetStatus("Save the body as a prefab before giving it an orbit.");
+                    view.SetStatus("Save the body as a prefab before adding it to a galaxy.");
                     return;
                 }
 
@@ -105,6 +107,13 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Inspectors.Planet
                 AssetDatabase.SaveAssets();
                 view.RebuildTab();
             };
+
+            view.AddTabRefresh(() =>
+            {
+                bool rootStar = context.BodyClass == BodyClassFlags.Star && (orbit == null || !orbit.HasParent);
+                PlanetInspectorView.SetShown(content.Q("star-position"), rootStar);
+                PlanetInspectorView.SetShown(content.Q("orbit-elements"), !rootStar);
+            });
 
             var status = content.Q<Label>("galaxy-status");
             var write = content.Q<Button>("galaxy-write");
@@ -117,13 +126,14 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Inspectors.Planet
 
             var orbitObject = new SerializedObject(orbit);
             content.Q("orbit-fields").Bind(orbitObject);
+            var warning = content.Q<HelpBox>("star-position-warning");
 
             // Bodies a mod adds, or ones not made yet, are valid parents too, so any name can be typed.
             List<string> knownBodies = null;
             var parent = new AutocompleteField(orbitObject.FindProperty("ParentBody"), "Parent Body",
                 () => knownBodies ??= GalaxyEntry.KnownBodyNames(context.BodyName))
             {
-                tooltip = "The body this one orbits, by its name in the galaxy. Stock, project and mod bodies are suggested, and any name can be typed.",
+                tooltip = "The body this one orbits, by its key in the galaxy. Leave empty for a root star.",
             };
             content.Q("orbit-parent-slot").Add(parent);
 
@@ -139,13 +149,18 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Inspectors.Planet
             view.AddTabRefresh(() =>
             {
                 GalaxyEntryState state = GalaxyEntry.GetState(orbit);
+                string message = orbit.StarPlacementWarning(context.Body.Data);
+                warning.text = message ?? string.Empty;
+                PlanetInspectorView.SetShown(warning, message != null);
                 PlanetInspectorView.SetShown(write, state is GalaxyEntryState.Missing or GalaxyEntryState.OutOfDate or GalaxyEntryState.Written);
                 PlanetInspectorView.ShowLabel(status, state switch
                 {
+                    GalaxyEntryState.NoOrbit when context.BodyClass == BodyClassFlags.Star =>
+                        "Enter a position in light-years. Kerbol occupies the origin of the default galaxy.",
                     GalaxyEntryState.NoOrbit => "Set a parent body to put this body in the galaxy.",
                     GalaxyEntryState.BuiltWithMod => $"The {GalaxyEntry.FindMod(orbit).id} build writes {orbit.PathInMod}, which adds this body to the galaxy.",
                     GalaxyEntryState.Missing => "The galaxy patch has not been written yet.",
-                    GalaxyEntryState.OutOfDate => "The galaxy patch is out of date with this orbit.",
+                    GalaxyEntryState.OutOfDate => "The galaxy patch is out of date.",
                     _ => $"{GalaxyEntry.ProjectPatchPath(orbit)} is up to date.",
                 });
             });
@@ -162,7 +177,7 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Inspectors.Planet
             var dropdown = new DropdownField("SOI Calculation", SOI_LABELS, Mathf.Clamp(type.intValue, 0, SOI_LABELS.Count - 1))
             {
                 tooltip = "How this body's sphere of influence is computed. Child of Body: the standard SOI relative to the parent. "
-                    + "Child of Galactic Origin: the SOI reaches one light-year, for system primaries. Force None: no SOI. "
+                    + "Child of Galactic Origin: the game sizes the SOI for a system primary. Force None: no SOI. "
                     + "Force: the Forced SOI below.",
             };
             dropdown.AddToClassList("unity-base-field__aligned");

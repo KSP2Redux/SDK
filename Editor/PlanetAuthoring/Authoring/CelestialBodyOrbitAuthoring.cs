@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using KSP;
 using KSP.Sim;
+using KSP.Sim.Definitions;
 using Ksp2UnityTools.Editor.Modding;
 using UnityEngine;
 
@@ -32,6 +33,11 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Authoring
         /// The name of the body this one orbits, as the galaxy knows it.
         /// </summary>
         public string ParentBody = string.Empty;
+
+        /// <summary>
+        /// Position of a root star relative to the galactic origin, in light-years.
+        /// </summary>
+        public Vector3d GalacticPosition;
 
         /// <summary>
         /// The semi-major axis in meters.
@@ -101,18 +107,40 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Authoring
         /// <summary>
         /// Gets the name of the body this orbit belongs to, or null when its prefab is missing.
         /// </summary>
-        public string BodyName
-        {
-            get
-            {
-                CoreCelestialBodyData body = ScaledPrefab != null ? ScaledPrefab.GetComponent<CoreCelestialBodyData>() : null;
-                string bodyName = body != null ? body.Core?.data?.bodyName : null;
-                return string.IsNullOrEmpty(bodyName) ? null : bodyName;
-            }
-        }
+        public string BodyName => BodyData?.bodyName is { Length: > 0 } name ? name : null;
+
+        private CelestialBodyData BodyData => ScaledPrefab != null && ScaledPrefab.TryGetComponent(out CoreCelestialBodyData body)
+            ? body.Core?.data : null;
+
+        private bool IsDefaultGalaxy => string.IsNullOrEmpty(GalaxyDefinitionKey) ||
+            GalaxyDefinitionKey == SerializedSavedGame.DEFAULT_GALAXY_DEFINITION_KEY;
+
+        internal bool HasParent => !string.IsNullOrWhiteSpace(ParentBody);
 
         /// <inheritdoc />
-        public override bool ShouldGenerate => BodyName != null && !string.IsNullOrEmpty(ParentBody);
+        public override bool ShouldGenerate => BodyData is { bodyName: { Length: > 0 } } body &&
+            (HasParent || (body.isStar && double.IsFinite(GalacticPosition.sqrMagnitude) &&
+                (!IsDefaultGalaxy || GalacticPosition.sqrMagnitude > 0)));
+
+        internal string StarPlacementWarning(CelestialBodyData body)
+        {
+            if (!body.isStar || HasParent || !IsDefaultGalaxy || GalacticPosition.sqrMagnitude == 0)
+                return null;
+
+            double distance = GalacticPosition.magnitude;
+            if (distance <= 1)
+                return "Players with a fixed one-light-year sphere of influence may still select Kerbol at this position.";
+
+            double radius = (SphereOfInfluenceCalculationType)body.SphereOfInfluenceCalculationType switch
+            {
+                SphereOfInfluenceCalculationType.ChildOfGalacticOrigin => 1,
+                SphereOfInfluenceCalculationType.Force => body.ForcedSphereOfInfluence / PhysicsSettings.METERS_PER_LIGHTYEAR,
+                _ => 0
+            };
+            return distance < 1 + radius
+                ? $"Allow {1 + radius:G5} light-years from Kerbol on players with fixed spheres of influence."
+                : null;
+        }
 
         /// <inheritdoc />
         public override string PathInMod => $"patches/{PatchFileName}";
@@ -138,17 +166,32 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Authoring
             }
 
             // The stock galaxy keeps its own patch call, so patches written before galaxies could be chosen stay current
-            bool isDefaultGalaxy = string.IsNullOrEmpty(GalaxyDefinitionKey) ||
-                GalaxyDefinitionKey == SerializedSavedGame.DEFAULT_GALAXY_DEFINITION_KEY;
-            string galaxyDescription = isDefaultGalaxy ? "the default galaxy" : GalaxyDefinitionKey;
-            string patchCall = isDefaultGalaxy
+            string galaxyDescription = IsDefaultGalaxy ? "the default galaxy" : GalaxyDefinitionKey;
+            string patchCall = IsDefaultGalaxy
                 ? $"PM.Planets:PatchDefaultGalaxy(\"Add{bodyName}\")"
                 : $"PM.Planets:PatchGalaxy(\"{GalaxyDefinitionKey}\", \"Add{bodyName}\")";
 
             var lua = new StringBuilder();
-            lua.AppendLine($"-- Adds {bodyName} to {galaxyDescription}. Written by the planet inspector from {name}, so edit the orbit there.");
+            string setting = body.Data.isStar && !HasParent ? "position" : "orbit";
+            lua.AppendLine($"-- Adds {bodyName} to {galaxyDescription}. Written by the planet inspector from {name}, so edit the {setting} there.");
             lua.AppendLine($"{patchCall}:Early():First():Do(function(galaxy)");
             lua.AppendLine($"    galaxy:Add(\"{bodyName}\", function(body)");
+            if (body.Data.isStar && !HasParent)
+            {
+                Vector3d p = GalacticPosition;
+                lua.AppendLine($"        body.GalacticPosition = {{ x = {Number(p.x)}, y = {Number(p.y)}, z = {Number(p.z)} }}");
+            }
+            else
+            {
+                AppendOrbit(lua, prefabKey);
+            }
+            lua.AppendLine("    end)");
+            lua.AppendLine("end)");
+            return lua.ToString();
+        }
+
+        private void AppendOrbit(StringBuilder lua, string prefabKey)
+        {
             lua.AppendLine($"        body.PrefabKey = \"{prefabKey}\"");
             lua.AppendLine($"        body.referenceBodyGuid = \"{ParentBody}\"");
             lua.AppendLine("        body.OrbitProperties = {");
@@ -169,9 +212,6 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Authoring
             lua.AppendLine($"            autoTextureOffset = {(AutoTextureOffset ? "true" : "false")},");
             lua.AppendLine($"            textureOffset = {Number(TextureOffset)},");
             lua.AppendLine("        }");
-            lua.AppendLine("    end)");
-            lua.AppendLine("end)");
-            return lua.ToString();
         }
 
         private static string Number(double value) => value.ToString("R", CultureInfo.InvariantCulture);

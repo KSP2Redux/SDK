@@ -19,7 +19,7 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Inspectors.Planet
     /// </summary>
     public enum GalaxyEntryState
     {
-        /// <summary>The body has no orbit, or no parent to orbit.</summary>
+        /// <summary>The body needs an orbit or a star position.</summary>
         NoOrbit,
 
         /// <summary>The body is in a mod, whose build writes the patch.</summary>
@@ -101,7 +101,7 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Inspectors.Planet
         public static string WriteProjectPatch(CelestialBodyOrbitAuthoring orbit)
         {
             if (orbit == null || !orbit.ShouldGenerate)
-                return "Set a parent body before writing the galaxy patch.";
+                return "Set a parent body or a star position before writing the galaxy patch.";
 
             Mod mod = FindMod(orbit);
             if (mod != null)

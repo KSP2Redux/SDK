@@ -62,30 +62,38 @@
 
         <engine:Foldout name="section-orbit" text="Orbit" value="true" class="sdk-section">
             <engine:VisualElement name="orbit-missing">
-                <engine:Button name="orbit-create" text="Set Up Orbit" class="sdk-action-button" tooltip="Create this body's orbit, kept in an editor-only asset in its Data folder. The game leaves a body without one out of the galaxy." />
+                <engine:Button name="orbit-create" text="Set Up Orbit" class="sdk-action-button" tooltip="Choose where this body belongs in the galaxy. The mod build uses these settings to generate its galaxy patch." />
             </engine:VisualElement>
             <engine:VisualElement name="orbit-fields">
                 <engine:VisualElement name="orbit-galaxy-slot" />
                 <engine:VisualElement name="orbit-parent-slot" />
-                <editor:PropertyField binding-path="SemiMajorAxis" label="Semi-Major Axis (m)" tooltip="Half the orbit's longest diameter, in meters." />
-                <editor:PropertyField binding-path="Eccentricity" label="Eccentricity" tooltip="How stretched the orbit is: zero is a circle, and it stays below one." />
-                <editor:PropertyField binding-path="Inclination" label="Inclination (deg)" tooltip="Tilt of the orbit against the parent's equator, in degrees." />
-                <editor:PropertyField binding-path="LongitudeOfAscendingNode" label="Longitude of Ascending Node (deg)" tooltip="Where the orbit crosses the parent's equator going north, in degrees." />
-                <editor:PropertyField binding-path="ArgumentOfPeriapsis" label="Argument of Periapsis (deg)" tooltip="Angle from the ascending node to the lowest point of the orbit, in degrees." />
-                <editor:PropertyField binding-path="MeanAnomalyAtEpoch" label="Mean Anomaly at Epoch (rad)" tooltip="Where along the orbit the body is at the epoch, in radians." />
-                <editor:PropertyField binding-path="Epoch" label="Epoch (s)" tooltip="The universal time the mean anomaly is given at, in seconds." />
-                <engine:Foldout text="Map view line" value="false" class="sdk-subsection-foldout">
-                    <editor:PropertyField binding-path="OrbitColor" label="Orbit Color" />
-                    <editor:PropertyField binding-path="NodeColor" label="Node Color" />
-                    <editor:PropertyField binding-path="LowerCamVsSmaRatio" label="Lower Cam vs SMA Ratio" tooltip="Camera distance, as a multiple of the semi-major axis, below which the line fades." />
-                    <editor:PropertyField binding-path="UpperCamVsSmaRatio" label="Upper Cam vs SMA Ratio" tooltip="Camera distance, as a multiple of the semi-major axis, above which the line fades." />
-                    <editor:PropertyField binding-path="AutoTextureOffset" label="Auto Texture Offset" />
-                    <editor:PropertyField binding-path="TextureOffset" label="Texture Offset" />
-                </engine:Foldout>
+                <engine:VisualElement name="star-position" tooltip="Position from the galactic origin in light-years.">
+                    <engine:DoubleField binding-path="GalacticPosition.x" label="Position X (ly)" />
+                    <engine:DoubleField binding-path="GalacticPosition.y" label="Position Y (ly)" />
+                    <engine:DoubleField binding-path="GalacticPosition.z" label="Position Z (ly)" />
+                </engine:VisualElement>
+                <engine:HelpBox name="star-position-warning" message-type="Warning" />
+                <engine:VisualElement name="orbit-elements">
+                    <editor:PropertyField binding-path="SemiMajorAxis" label="Semi-Major Axis (m)" tooltip="Half the orbit's longest diameter, in meters." />
+                    <editor:PropertyField binding-path="Eccentricity" label="Eccentricity" tooltip="How stretched the orbit is: zero is a circle, and it stays below one." />
+                    <editor:PropertyField binding-path="Inclination" label="Inclination (deg)" tooltip="Tilt of the orbit against the parent's equator, in degrees." />
+                    <editor:PropertyField binding-path="LongitudeOfAscendingNode" label="Longitude of Ascending Node (deg)" tooltip="Where the orbit crosses the parent's equator going north, in degrees." />
+                    <editor:PropertyField binding-path="ArgumentOfPeriapsis" label="Argument of Periapsis (deg)" tooltip="Angle from the ascending node to the lowest point of the orbit, in degrees." />
+                    <editor:PropertyField binding-path="MeanAnomalyAtEpoch" label="Mean Anomaly at Epoch (rad)" tooltip="Where along the orbit the body is at the epoch, in radians." />
+                    <editor:PropertyField binding-path="Epoch" label="Epoch (s)" tooltip="The universal time the mean anomaly is given at, in seconds." />
+                    <engine:Foldout text="Map view line" value="false" class="sdk-subsection-foldout">
+                        <editor:PropertyField binding-path="OrbitColor" label="Orbit Color" />
+                        <editor:PropertyField binding-path="NodeColor" label="Node Color" />
+                        <editor:PropertyField binding-path="LowerCamVsSmaRatio" label="Lower Cam vs SMA Ratio" tooltip="Camera distance, as a multiple of the semi-major axis, below which the line fades." />
+                        <editor:PropertyField binding-path="UpperCamVsSmaRatio" label="Upper Cam vs SMA Ratio" tooltip="Camera distance, as a multiple of the semi-major axis, above which the line fades." />
+                        <editor:PropertyField binding-path="AutoTextureOffset" label="Auto Texture Offset" />
+                        <editor:PropertyField binding-path="TextureOffset" label="Texture Offset" />
+                    </engine:Foldout>
+                </engine:VisualElement>
             </engine:VisualElement>
             <engine:VisualElement name="soi-calc-slot" />
             <engine:Label name="galaxy-status" class="sdk-hint" />
-            <engine:Button name="galaxy-write" text="Write Galaxy Patch" class="sdk-action-button" tooltip="Write the Patch Manager patch that adds this body to the default galaxy, beside the body, and register it with the redux_patches label." />
+            <engine:Button name="galaxy-write" text="Write Galaxy Patch" class="sdk-action-button" tooltip="Write the patch beside this body and register it with the redux_patches label to add the body to the selected galaxy." />
         </engine:Foldout>
 
         <engine:Foldout name="section-flight" text="Flight and map" value="false" class="sdk-section">
