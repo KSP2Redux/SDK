@@ -2,15 +2,22 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Security.Cryptography;
+using ThunderKit.Core.Data;
 using UnityEditor;
 using UnityEngine;
 using UnityEngine.AddressableAssets;
+using UnityEngine.AddressableAssets.Initialization;
 using UnityEngine.AddressableAssets.ResourceLocators;
 using UnityEngine.ResourceManagement.AsyncOperations;
 using UnityEngine.ResourceManagement.ResourceLocations;
+using UnityEngine.ResourceManagement.ResourceProviders;
 
 namespace Ksp2UnityTools.Editor.Extensions
 {
+    /// <summary>
+    /// Registers the selected game's catalogs for editor sessions.
+    /// </summary>
 #if TK_ADDRESSABLE
     [InitializeOnLoad]
 #endif
@@ -27,6 +34,14 @@ namespace Ksp2UnityTools.Editor.Extensions
 
         private const string BASE_GAME_CATALOG_PROBE_KEY = "kspFlow.unity";
 
+#if !REDUX && TK_ADDRESSABLE
+        private const string SOURCE_CATALOG_PROBE_KEY = "redux_source_catalog";
+        private const string SOURCE_LOAD_PATH_PROPERTY = "Redux.ReduxAssets.RuntimeLoadPath";
+        private static Func<IResourceLocation, string> _sourcePlayerBundleRedirect;
+        private static string _sourcePlayerBundleRoot;
+        private static byte[] _sourcePlayerCatalogHash;
+#endif
+
         private static bool _catalogLoadScheduled;
         private static bool _catalogLoadInProgress;
         private static bool _catalogLoadWaitInProgress;
@@ -35,6 +50,15 @@ namespace Ksp2UnityTools.Editor.Extensions
 #if TK_ADDRESSABLE
         static LoadTkImportedCatalog()
         {
+#if REDUX
+            if (Redux.ReduxAssets.IsSourceOnly)
+                return;
+#else
+            if (Redux.ReduxAssets.IsSourceOnly)
+                Redux.ReduxAssets.ConfigureSourceEditorCatalog = EnsureImportedCatalogsLoaded;
+            EditorApplication.update -= ActivateShaderBundlesOnce;
+            EditorApplication.update += ActivateShaderBundlesOnce;
+#endif
             // The imported catalog locators are normally registered after a domain reload (see
             // OnPostprocessAllAssets). Entering Play Mode re-runs Addressables'
             // FastModeInitializationOperation, which rebuilds the resource locators from the project's
@@ -52,10 +76,23 @@ namespace Ksp2UnityTools.Editor.Extensions
 
         private static void OnBeforeAssemblyReload()
         {
+#if !REDUX
+            EditorApplication.update -= ActivateShaderBundlesOnce;
+            Redux.Assets.ShaderBundleRuntime.Release();
+#endif
             EditorApplication.delayCall -= BeginImportedCatalogLoad;
             EditorApplication.playModeStateChanged -= OnPlayModeStateChanged;
             AssemblyReloadEvents.beforeAssemblyReload -= OnBeforeAssemblyReload;
         }
+
+#if !REDUX
+        private static void ActivateShaderBundlesOnce()
+        {
+            EditorApplication.update -= ActivateShaderBundlesOnce;
+            // Stock prefab shader references need the imported game's URP replacements in edit mode too.
+            Redux.Assets.ShaderBundleRuntime.Activate();
+        }
+#endif
 
         private static void OnPlayModeStateChanged(PlayModeStateChange state)
         {
@@ -110,6 +147,10 @@ namespace Ksp2UnityTools.Editor.Extensions
         [InitializeOnEnterPlayMode]
         private static void PrepareAddressablesForPlayMode()
         {
+#if REDUX
+            if (Redux.ReduxAssets.IsSourceOnly)
+                return;
+#endif
             SessionState.SetBool(PLAY_SESSION_INITIALIZED_KEY, false);
             ResetAddressablesForPlayMode();
             EnsureImportedCatalogsLoaded();
@@ -168,6 +209,10 @@ namespace Ksp2UnityTools.Editor.Extensions
         // after the asset database has returned control to the editor.
         private static void ScheduleImportedCatalogLoad()
         {
+#if REDUX
+            if (Redux.ReduxAssets.IsSourceOnly)
+                return;
+#endif
             if (_catalogLoadScheduled || _catalogLoadInProgress)
                 return;
 
@@ -230,6 +275,13 @@ namespace Ksp2UnityTools.Editor.Extensions
         // registered. Idempotent, so it is safe to call on every domain reload and every Play Mode enter.
         private static void EnsureImportedCatalogsLoaded()
         {
+#if REDUX
+            if (Redux.ReduxAssets.IsSourceOnly)
+                return;
+#else
+            // The game import can finish after startup's shader activation failed.
+            Redux.Assets.ShaderBundleRuntime.Activate();
+#endif
             EditorApplication.delayCall -= BeginImportedCatalogLoad;
             _catalogLoadScheduled = false;
 
@@ -287,6 +339,10 @@ namespace Ksp2UnityTools.Editor.Extensions
 
         private static string GetNextMissingCatalogPath()
         {
+#if !REDUX
+            if (Redux.ReduxAssets.IsSourceOnly)
+                return GetMissingSourcePlayerCatalogPath();
+#endif
             string ksp2CatalogFullPath = Path.Join(Application.dataPath, LOAD_TK_IMPORTED_CATALOG_PATH);
             if (!File.Exists(ksp2CatalogFullPath))
                 return null;
@@ -314,6 +370,83 @@ namespace Ksp2UnityTools.Editor.Extensions
 
             return null;
         }
+
+#if !REDUX
+        private static string GetMissingSourcePlayerCatalogPath()
+        {
+            var settings = ThunderKitSetting.GetOrCreateSettings<ThunderKitSettings>();
+            if (string.IsNullOrWhiteSpace(settings.GamePath))
+                return null;
+
+            string relativeRoot = Redux.ReduxAssets.RuntimeLoadPath.Replace('\\', '/');
+            string sourceRoot = Path.GetFullPath(Path.Combine(settings.GamePath, relativeRoot)).Replace('\\', '/');
+            string platformFolder = Redux.ReduxAssets.Platform;
+            string catalogPath = Path.Combine(sourceRoot, platformFolder, "catalog.json");
+            byte[] catalogHash = null;
+            if (File.Exists(catalogPath))
+            {
+                using var catalog = File.OpenRead(catalogPath);
+                using var hash = SHA256.Create();
+                catalogHash = hash.ComputeHash(catalog);
+            }
+            RequireSourcePlayerCatalog(sourceRoot, catalogHash);
+            if (catalogHash == null)
+                return null;
+
+            AddressablesRuntimeProperties.SetPropertyValue(SOURCE_LOAD_PATH_PROPERTY, sourceRoot);
+            EnsureSourcePlayerBundleRedirect(relativeRoot, sourceRoot, platformFolder);
+            _sourcePlayerCatalogHash = catalogHash;
+            return CatalogKeyIsRegistered(SOURCE_CATALOG_PROBE_KEY) || IsCatalogLoaded(catalogPath)
+                ? null
+                : catalogPath;
+        }
+
+        internal static void RequireSourcePlayerCatalog(string sourceRoot, byte[] catalogHash)
+        {
+            if (_sourcePlayerBundleRoot == null)
+                return;
+            if (string.Equals(_sourcePlayerBundleRoot, sourceRoot, StringComparison.OrdinalIgnoreCase) &&
+                catalogHash != null && _sourcePlayerCatalogHash != null && _sourcePlayerCatalogHash.SequenceEqual(catalogHash))
+                return;
+            if (_catalogLoadInProgress || CatalogKeyIsRegistered(SOURCE_CATALOG_PROBE_KEY) ||
+                IsCatalogLoaded(Path.Combine(_sourcePlayerBundleRoot, Redux.ReduxAssets.Platform, "catalog.json")))
+                throw new InvalidOperationException("The selected source player's catalog changed. Restart the editor before importing or loading game content.");
+        }
+
+        private static void EnsureSourcePlayerBundleRedirect(string relativeRoot, string sourceRoot, string platformFolder)
+        {
+            if (Addressables.InternalIdTransformFunc == _sourcePlayerBundleRedirect &&
+                string.Equals(_sourcePlayerBundleRoot, sourceRoot, StringComparison.OrdinalIgnoreCase))
+                return;
+
+            EnsureThunderKitInternalIdRedirect();
+            var previousTransform = Addressables.InternalIdTransformFunc;
+            string relativePrefix = $"{relativeRoot}/{platformFolder}/";
+            string projectPrefix = Path.GetFullPath(Path.Combine(Application.dataPath, "..", relativePrefix)).Replace('\\', '/');
+            string propertyPrefix = $"{{{SOURCE_LOAD_PATH_PROPERTY}}}/{platformFolder}/";
+
+            // ThunderKit can initialize before the SDK hook and leave already evaluated bundle paths.
+            // Redirect only bundle IDs from the unified game's layout so mod paths keep their own resolver.
+            _sourcePlayerBundleRedirect = location =>
+            {
+                if (location.ResourceType == typeof(IAssetBundleResource))
+                {
+                    string path = location.InternalId.Replace('\\', '/');
+                    if (path.EndsWith(".bundle", StringComparison.OrdinalIgnoreCase) &&
+                        (path.StartsWith(relativePrefix, StringComparison.OrdinalIgnoreCase) ||
+                         path.StartsWith(projectPrefix, StringComparison.OrdinalIgnoreCase) ||
+                         path.StartsWith(propertyPrefix, StringComparison.Ordinal)))
+                    {
+                        return Path.Combine(sourceRoot, platformFolder, Path.GetFileName(path)).Replace('\\', '/');
+                    }
+                }
+
+                return previousTransform(location);
+            };
+            _sourcePlayerBundleRoot = sourceRoot;
+            Addressables.InternalIdTransformFunc = _sourcePlayerBundleRedirect;
+        }
+#endif
 
         private static bool IsCatalogLoaded(string catalogPath)
         {

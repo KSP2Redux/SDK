@@ -15,7 +15,7 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Windows
     /// </remarks>
     public class NewDecalPromptWindow : EditorWindow
     {
-        private const string UxmlPath = "/Assets/Windows/PlanetAuthoring/Prompts/NewDecalPromptWindow.uxml";
+        private const string UXML_PATH = "/Assets/Windows/PlanetAuthoring/Prompts/NewDecalPromptWindow.uxml";
 
         /// <summary>
         /// The form payload returned to the caller's create callback.
@@ -69,7 +69,7 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Windows
         {
             var root = rootVisualElement;
 
-            var tree = AssetDatabase.LoadAssetAtPath<VisualTreeAsset>(SDKConfiguration.BasePath + UxmlPath);
+            var tree = AssetDatabase.LoadAssetAtPath<VisualTreeAsset>(SDKConfiguration.BasePath + UXML_PATH);
             if (tree == null)
             {
                 root.Add(new Label("Failed to load NewDecalPromptWindow.uxml"));
@@ -85,7 +85,7 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Windows
                 "Drop a PQSDecal here to skip creation and place an instance of it instead.",
                 HelpBoxMessageType.None));
             root.Q<VisualElement>("textures-hint-slot").Add(new HelpBox(
-                "Heightmap and Alpha map are shared per body. Edit them on the Simulation prefab's PQS Decal Controller.",
+                "Set per-template height and terrain alpha maps in the template inspector after creation. Empty bindings use the controller's shared R16 maps.",
                 HelpBoxMessageType.None));
 
             var existing = root.Q<ObjectField>("existing-template-field");

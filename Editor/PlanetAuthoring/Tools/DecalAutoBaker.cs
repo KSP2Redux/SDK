@@ -1,6 +1,7 @@
-using KSP.Rendering.Planets;
-using UniLinq;
+using System.Collections.Generic;
+using Ksp2UnityTools.Editor.PlanetAuthoring.Authoring;
 using UnityEditor;
+using UnityEngine;
 
 namespace Ksp2UnityTools.Editor.PlanetAuthoring.Tools
 {
@@ -19,17 +20,30 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Tools
         private static void OnPostprocessAllAssets(string[] importedAssets, string[] deletedAssets, string[] movedAssets, string[] movedFromAssetPaths)
         {
             var session = PlanetAuthoringSession.Active;
-            if (session?.Pqs == null) return;
-            var controller = DecalControllerHelper.Resolve(session.Pqs);
-            if (controller == null) return;
+            if (session == null || session.Pqs == null)
+                return;
+            var controller = DecalControllerHelper.Resolve(session.Pqs, false);
+            if (controller == null || controller.PqsDecalData == null)
+                return;
 
-            var needsBake = false;
-            foreach (var path in importedAssets)
+            var changed = new HashSet<string>(importedAssets, System.StringComparer.OrdinalIgnoreCase);
+            changed.UnionWith(deletedAssets);
+            changed.UnionWith(movedAssets);
+            changed.UnionWith(movedFromAssetPaths);
+            bool needsBake = HasChanged(controller.SharedHeightmap, changed) || HasChanged(controller.SharedAlphaMap, changed);
+            foreach (PQSDecal template in DecalBaker.CollectTemplates(controller))
             {
-                if (!path.EndsWith(".asset")) continue;
-                var decal = AssetDatabase.LoadAssetAtPath<PQSDecal>(path);
-                if (decal == null) continue;
-                if (controller.PqsDecalInstanceList != null && controller.PqsDecalInstanceList.Any(inst => inst != null && inst.PQSDecal == decal))
+                var authoring = AuthoringSidecars.Find(template);
+                if (HasChanged(template, changed) || HasChanged(authoring, changed))
+                {
+                    needsBake = true;
+                    break;
+                }
+                if (authoring == null)
+                    continue;
+                if (HasChanged(authoring.HeightMap, changed) || HasChanged(authoring.AlphaMap, changed)
+                    || HasChanged(authoring.Diffuse, changed) || HasChanged(authoring.Normal, changed)
+                    || HasChanged(authoring.AlphaMaskTexture, changed) || HasChanged(authoring.Peak, changed) || HasChanged(authoring.Slope, changed))
                 {
                     needsBake = true;
                     break;
@@ -39,6 +53,22 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Tools
             {
                 DecalBaker.QueueRebuild(controller);
             }
+        }
+
+        private static bool HasChanged(Object source, HashSet<string> changed)
+        {
+            if (source == null)
+                return false;
+            string path = AssetDatabase.GetAssetPath(source);
+            if (string.IsNullOrEmpty(path))
+                return false;
+            // Include source blobs declared by custom importers, without opening any pixel buffers.
+            foreach (string dependency in AssetDatabase.GetDependencies(path, true))
+            {
+                if (changed.Contains(dependency))
+                    return true;
+            }
+            return false;
         }
     }
 }

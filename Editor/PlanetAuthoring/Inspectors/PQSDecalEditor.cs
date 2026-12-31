@@ -17,13 +17,13 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Inspectors
     [CustomEditor(typeof(PQSDecal))]
     public class PQSDecalEditor : UnityEditor.Editor
     {
-        private const string UxmlPath = "/Assets/Windows/PlanetAuthoring/Inspectors/PQSDecalInspector.uxml";
+        private const string UXML_PATH = "/Assets/Windows/PlanetAuthoring/Inspectors/PQSDecalInspector.uxml";
 
         /// <inheritdoc />
         public override VisualElement CreateInspectorGUI()
         {
             var root = new VisualElement();
-            var tree = AssetDatabase.LoadAssetAtPath<VisualTreeAsset>(SDKConfiguration.BasePath + UxmlPath);
+            var tree = AssetDatabase.LoadAssetAtPath<VisualTreeAsset>(SDKConfiguration.BasePath + UXML_PATH);
             if (tree == null)
             {
                 root.Add(new Label("Failed to load PQSDecalInspector.uxml"));
@@ -36,10 +36,15 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Inspectors
 
             // Bind the texture-fields subtree to the editor-only sidecar so its property paths resolve against the sidecar SO instead of PQSDecal.
             var decal = (PQSDecal)target;
-            if (string.IsNullOrEmpty(decal.DecalID)) return root;
+            if (string.IsNullOrEmpty(decal.DecalID))
+                return root;
             var authoring = AuthoringSidecars.GetOrCreate(decal);
-            if (authoring == null) return root;
-            root.Q<VisualElement>("texture-fields").Bind(new SerializedObject(authoring));
+            if (authoring == null)
+                return root;
+            var textureFields = root.Q<VisualElement>("texture-fields");
+            textureFields.Insert(0, new PropertyField { bindingPath = nameof(PQSDecalTemplateAuthoring.HeightMap), label = "Heightmap (R16)" });
+            textureFields.Insert(1, new PropertyField { bindingPath = nameof(PQSDecalTemplateAuthoring.AlphaMap), label = "Terrain alpha (R16)" });
+            textureFields.Bind(new SerializedObject(authoring));
 
             return root;
         }

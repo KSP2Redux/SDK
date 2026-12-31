@@ -3,20 +3,18 @@ using System.IO;
 using KSP.Rendering.Planets;
 using Ksp2UnityTools.Editor.PlanetAuthoring.Authoring;
 using Ksp2UnityTools.Editor.PlanetAuthoring.Inspectors;
+using Unity.Collections;
 using UnityEditor;
 using UnityEngine;
 
 namespace Ksp2UnityTools.Editor.PlanetAuthoring.Biomes
 {
     /// <summary>
-    /// Bakes a <see cref="BiomeLookupHashTable" /> (and a stub <see cref="BiomeTextureColorLookupTable" />) from <c>_BiomeMaskTex</c> plus the per-channel <see cref="PQSData.KSP2BiomeType" /> mappings stored on <see cref="PQSDataAuthoring" />.
+    /// Bakes a <see cref="BiomeLookupHashTable" /> from an authored grid or from the body's terrain mask and channel mappings.
     /// </summary>
     /// <remarks>
-    /// Replaces the legacy color-keyed BiomeLookupUtility flow: artists already authored the
-    /// shader's R/G/B/A biome mask, so the lookup table derives from that instead of a separate
-    /// color-coded image. Gameplay only reads <c>BiomeSurfaceData.type</c>, never the color, so
-    /// every packed chunk uses colorIndex 0. The stub color LUT exists only to silence the
-    /// one-time "missing BiomeColorLookupTable" error logged by <see cref="PQS" />.
+    /// A direct grid carries the original color indices. The terrain mask path assigns color
+    /// index zero and adds a stub palette when the body has no palette.
     /// </remarks>
     internal static class BiomeLookupBaker
     {
@@ -32,6 +30,9 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Biomes
 
         private const int HashTableDimension = BiomeLookupHashTable.BiomeSamplingHashTableDimension;
         private const int CellDimension = BiomeLookupHashTable.CellDimension;
+        private const int GRID_DIMENSION = HashTableDimension * CellDimension;
+        private const ushort COVERED = 0x8000;
+        private const ushort RESERVED_BITS = 0x7800;
 
         /// <summary>
         /// Outcome of a <see cref="Bake" /> call.
@@ -71,14 +72,17 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Biomes
         /// Validates inputs and runs the bake.
         /// </summary>
         /// <remarks>
-        /// On success, writes the hash table asset, the stub color LUT, registers both as
-        /// addressables, and auto-wires the result onto PQSData.
+        /// Updates the explicitly bound lookup asset in place or writes a new subasset on PQSData.
         /// </remarks>
         /// <param name="data">The PQSData asset whose biome lookup is baked.</param>
         /// <returns>A <see cref="BakeResult" /> describing the outcome.</returns>
         public static BakeResult Bake(PQSData data)
         {
             if (data == null) return Fail("PQSData is null.");
+
+            PQSDataAuthoring sidecar = AuthoringSidecars.Find(data);
+            if (sidecar != null && sidecar.BiomeLookupSource != null)
+                return BakeGrid(data, sidecar.BiomeLookupSource, sidecar.BiomeLookupBakeTarget);
 
             var biomeMask = data.heightMapInfo?.mask;
             if (biomeMask == null) return Fail("Biome mask texture is unassigned. Set _BiomeMaskTex / heightMapInfo.mask before baking.");
@@ -92,7 +96,8 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Biomes
                 if (!subzoneMask.isReadable) return Fail($"Subzone mask '{subzoneMask.name}' is not Read/Write enabled.");
             }
 
-            var sidecar = AuthoringSidecars.GetOrCreate(data);
+            if (sidecar == null)
+                sidecar = AuthoringSidecars.GetOrCreate(data);
             if (sidecar == null) return Fail("Could not resolve the PQSDataAuthoring sidecar for this PQSData.");
 
             var mappedChannels = 0;
@@ -103,19 +108,51 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Biomes
             }
             if (mappedChannels == 0) return Fail("No biome channels are mapped to a KSP2BiomeType. Bake would emit an empty hash table.");
 
-            var bodyKey = ResolveBodyKey(data);
+            var hashTable = BuildHashTable(biomeMask, subzones ? subzoneMask : null, sidecar, subzones, default);
+            return SaveSubAsset(data, hashTable, addStubPalette: true);
+        }
 
-            var hashTable = BuildHashTable(biomeMask, subzones ? subzoneMask : null, sidecar, subzones);
+        private static BakeResult BakeGrid(PQSData data, Texture2D source, BiomeLookupHashTable target)
+        {
+            if (source.width != GRID_DIMENSION || source.height != GRID_DIMENSION || source.format != TextureFormat.R16
+                || source.isDataSRGB || !source.isReadable || source.mipmapCount != 1)
+                return Fail($"The biome grid must be a readable linear {GRID_DIMENSION} by {GRID_DIMENSION} R16 texture with no mipmaps.");
 
-            var pqsDataPath = AssetDatabase.GetAssetPath(data);
-            var savedHashTable = WriteHashTableAsSubAsset(hashTable, data, bodyKey);
-            var savedColorLut = WriteStubColorLutAsSubAsset(data, bodyKey);
+            string targetPath = target == null ? string.Empty : AssetDatabase.GetAssetPath(target);
+            if (target != null && (target != data.PlanetBiomeHashTable || string.IsNullOrEmpty(targetPath)))
+                return Fail("The biome bake target must be the saved lookup table assigned to this body.");
+            if (target == null && string.IsNullOrEmpty(AssetDatabase.GetAssetPath(data)))
+                return Fail("Save the PQSData asset before baking a biome grid.");
 
-            data.PlanetBiomeHashTable = savedHashTable;
-            if (data.BiomeColorLookupTable == null)
+            var words = source.GetPixelData<ushort>(0);
+            if (words.Length != GRID_DIMENSION * GRID_DIMENSION)
+                return Fail("The biome grid pixel buffer does not match its dimensions.");
+
+            for (int i = 0; i < words.Length; i++)
             {
-                data.BiomeColorLookupTable = savedColorLut;
+                ushort word = words[i];
+                if (word != 0 && ((word & COVERED) == 0 || (word & RESERVED_BITS) != 0))
+                    return Fail($"The biome grid has an invalid value at pixel {i}.");
             }
+
+            var hashTable = BuildHashTable(null, null, null, false, words);
+            if (target == null)
+                return SaveSubAsset(data, hashTable, addStubPalette: false);
+
+            target.Cells = hashTable.Cells;
+            Object.DestroyImmediate(hashTable);
+            EditorUtility.SetDirty(target);
+            AssetDatabase.SaveAssetIfDirty(target);
+            return new BakeResult(true, targetPath, $"Baked biome lookup into {targetPath}");
+        }
+
+        private static BakeResult SaveSubAsset(PQSData data, BiomeLookupHashTable hashTable, bool addStubPalette)
+        {
+            string bodyKey = ResolveBodyKey(data);
+            string pqsDataPath = AssetDatabase.GetAssetPath(data);
+            data.PlanetBiomeHashTable = WriteHashTableAsSubAsset(hashTable, data, bodyKey);
+            if (addStubPalette && data.BiomeColorLookupTable == null)
+                data.BiomeColorLookupTable = WriteStubColorLutAsSubAsset(data, bodyKey);
             EditorUtility.SetDirty(data);
             AssetDatabase.SaveAssetIfDirty(data);
             AssetDatabase.Refresh();
@@ -158,36 +195,38 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Biomes
             return assetName.ToLowerInvariant();
         }
 
-        private static BiomeLookupHashTable BuildHashTable(Texture2D biomeMask, Texture2D subzoneMask, PQSDataAuthoring sidecar, bool subzones)
+        private static BiomeLookupHashTable BuildHashTable(
+            Texture2D biomeMask, Texture2D subzoneMask, PQSDataAuthoring sidecar, bool subzones, NativeArray<ushort> words)
         {
             var hashTable = ScriptableObject.CreateInstance<BiomeLookupHashTable>();
             var total = HashTableDimension * HashTableDimension;
 
-            // Scratch buffers reused across cells. The 16x16 type grid stays alive for the whole
-            // bake. The chunk-pack buffer collects packed ints per cell and gets copied (sized to
-            // fit) into a fresh per-cell List<int> at the end. Avoids ~5 List-growth reallocations
-            // per cell (the List doubles its capacity per resize: 4, 8, 16, 32, ...).
-            var subCellTypes = new PQSData.KSP2BiomeType[CellDimension, CellDimension];
+            // Reuse scratch space across cells and copy each cell's packed chunks once.
+            var subCellWords = new ushort[CellDimension, CellDimension];
+            var claimed = new bool[CellDimension, CellDimension];
             var packBuffer = new List<int>(CellDimension * CellDimension);
 
             for (var cellIndex = 0; cellIndex < total; cellIndex++)
             {
                 var cellX = cellIndex % HashTableDimension;
                 var cellY = cellIndex / HashTableDimension;
-                FillSubCellGrid(subCellTypes, biomeMask, subzoneMask, sidecar, subzones, cellX, cellY);
+                if (words.IsCreated)
+                    CopySubCellGrid(subCellWords, words, cellX, cellY);
+                else
+                    FillSubCellGrid(subCellWords, biomeMask, subzoneMask, sidecar, subzones, cellX, cellY);
                 packBuffer.Clear();
-                PartitionAndPackInto(subCellTypes, packBuffer);
+                System.Array.Clear(claimed, 0, claimed.Length);
+                PartitionAndPackInto(subCellWords, claimed, packBuffer);
                 hashTable.Cells[cellIndex] = new BiomeLookupHashCell
                 {
-                    BiomeChunks = new List<int>(packBuffer.Count) { Capacity = packBuffer.Count },
+                    BiomeChunks = new List<int>(packBuffer),
                 };
-                hashTable.Cells[cellIndex].BiomeChunks.AddRange(packBuffer);
             }
             return hashTable;
         }
 
         private static void FillSubCellGrid(
-            PQSData.KSP2BiomeType[,] dst,
+            ushort[,] dst,
             Texture2D biomeMask,
             Texture2D subzoneMask,
             PQSDataAuthoring sidecar,
@@ -210,7 +249,19 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Biomes
                         type = subzoneType;
                     }
                 }
-                dst[sy, sx] = type;
+                dst[sy, sx] = (ushort)(COVERED | (int)type);
+            }
+        }
+
+        private static void CopySubCellGrid(ushort[,] destination, NativeArray<ushort> words, int cellX, int cellY)
+        {
+            for (int y = 0; y < CellDimension; y++)
+            {
+                int rowStart = (cellY * CellDimension + y) * GRID_DIMENSION + cellX * CellDimension;
+                for (int x = 0; x < CellDimension; x++)
+                {
+                    destination[y, x] = words[rowStart + x];
+                }
             }
         }
 
@@ -229,18 +280,17 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Biomes
         // unclaimed cell, extends right while the type matches, then extends down while every row
         // in the candidate rectangle matches. Mirrors the legacy utility's algorithm so the chunk
         // count per cell stays comparable.
-        private static void PartitionAndPackInto(PQSData.KSP2BiomeType[,] grid, List<int> packed)
+        private static void PartitionAndPackInto(ushort[,] grid, bool[,] claimed, List<int> packed)
         {
-            var claimed = new bool[CellDimension, CellDimension];
             for (var y = 0; y < CellDimension; y++)
             for (var x = 0; x < CellDimension; x++)
             {
-                if (claimed[y, x]) continue;
-                var type = grid[y, x];
+                ushort word = grid[y, x];
+                if (claimed[y, x] || word == 0) continue;
                 var maxX = x;
-                while (maxX + 1 < CellDimension && !claimed[y, maxX + 1] && grid[y, maxX + 1] == type) maxX++;
+                while (maxX + 1 < CellDimension && !claimed[y, maxX + 1] && grid[y, maxX + 1] == word) maxX++;
                 var maxY = y;
-                while (maxY + 1 < CellDimension && RowMatches(grid, claimed, type, x, maxX, maxY + 1)) maxY++;
+                while (maxY + 1 < CellDimension && RowMatches(grid, claimed, word, x, maxX, maxY + 1)) maxY++;
                 for (var yy = y; yy <= maxY; yy++)
                 {
                     for (var xx = x; xx <= maxX; xx++)
@@ -248,15 +298,15 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Biomes
                         claimed[yy, xx] = true;
                     }
                 }
-                packed.Add(BiomeLookupHashTable.PackBiomeChunkData(x, maxX, y, maxY, (int)type, 0));
+                packed.Add(BiomeLookupHashTable.PackBiomeChunkData(x, maxX, y, maxY, word & 31, (word >> 5) & 63));
             }
         }
 
-        private static bool RowMatches(PQSData.KSP2BiomeType[,] grid, bool[,] claimed, PQSData.KSP2BiomeType type, int x0, int x1, int y)
+        private static bool RowMatches(ushort[,] grid, bool[,] claimed, ushort word, int x0, int x1, int y)
         {
             for (var x = x0; x <= x1; x++)
             {
-                if (claimed[y, x] || grid[y, x] != type) return false;
+                if (claimed[y, x] || grid[y, x] != word) return false;
             }
             return true;
         }

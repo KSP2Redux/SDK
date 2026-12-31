@@ -12,8 +12,9 @@ TrueTypeFontImporter:
   - SF Pixelate
   fallbackFontReferences:
   - {fileID: 12800000, guid: 2d8a04ea58209fe4a9c401aea583f162, type: 3}
-  - {fileID: 12800000, guid: 85a0b0acafbe1884aa530bd46728b456, type: 3}
-  - {fileID: 12800000, guid: 069ca3eb2914c7c4bbe3511b1285b815, type: 3}
+  - {fileID: 12800000, guid: 821622d7c975dae40aeee3104f9a2aa1, type: 3}
+  - {fileID: 12800000, guid: 2382815148498f24896159550acad819, type: 3}
+  - {fileID: 12800000, guid: 1ade8b79d5b9d6f4592f871844fff03a, type: 3}
   customCharacters: 
   fontRenderingMode: 0
   ascentCalculationMode: 1

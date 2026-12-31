@@ -11,7 +11,6 @@ TrueTypeFontImporter:
   fontNames:
   - Liberation Sans
   fallbackFontReferences:
-  - {fileID: 12800000, guid: 64ed36a56dbfefd4198b5a320972517b, type: 3}
   - {fileID: 12800000, guid: e3265ab4bf004d28a9537516768c1c75, type: 3}
   customCharacters: 
   fontRenderingMode: 0

@@ -30,7 +30,9 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Validation.Validators.Decal
         {
             if (body == null) yield break;
 
-            var controller = body.GetComponentInChildren<PQSDecalController>(includeInactive: true);
+            // Authoring keeps Scaled and Local as sibling roots in the same scene.
+            var planet = BodyResolver.FindPqs(body);
+            var controller = DecalControllerHelper.Resolve(planet, false);
             if (controller == null || controller.PqsDecalData == null)
                 yield break;
 
@@ -73,7 +75,21 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Validation.Validators.Decal
 
             // Check 2: input-hash drift since last bake.
             PQSDecalControllerAuthoring snapshot = AuthoringSidecars.Find(controller.PqsDecalData);
-            string current = PQSDecalBakeHash.Compute(controller);
+            string current = null;
+            string invalidInput = null;
+            try
+            {
+                current = PQSDecalBakeHash.Compute(controller);
+            }
+            catch (System.InvalidOperationException error)
+            {
+                invalidInput = error.Message;
+            }
+            if (invalidInput != null)
+            {
+                yield return new ValidationIssue(Code, ValidationSeverity.Error, invalidInput);
+                yield break;
+            }
             string last = snapshot != null ? snapshot.LastBakeHash : null;
             if (string.Equals(current, last))
                 yield break;

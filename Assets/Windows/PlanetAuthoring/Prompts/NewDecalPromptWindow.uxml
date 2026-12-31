@@ -8,7 +8,7 @@
 
             <engine:Foldout text="Existing" value="true" class="sdk-section">
                 <editor:ObjectField name="existing-template-field" label="Template"
-                                    type="PQSDecal, Assembly-CSharp"
+                                    type="PQSDecal, Ksp2Redux"
                                     allow-scene-objects="false"
                                     tooltip="Drop a PQSDecal here to skip creation and place an instance of it instead."
                                     class="decal-inspector-field unity-base-field__aligned" />

@@ -32,11 +32,11 @@ Material:
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
     - _NoiseTexture:
-        m_Texture: {fileID: -1363963952232755705, guid: ed1c74bd987fa3b46be709c14197c7de, type: 3}
+        m_Texture: {fileID: 2800000, guid: dd8b5e1b1cc3ded409c65ef010d47bb5, type: 3}
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
     - _TracesTexture:
-        m_Texture: {fileID: -7855959551823458475, guid: ed1c74bd987fa3b46be709c14197c7de, type: 3}
+        m_Texture: {fileID: 2800000, guid: d243a9600a0992046b26977432503d94, type: 3}
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
     - _texcoord:

@@ -15,6 +15,25 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Authoring
     public class PQSDecalTemplateAuthoring : ScriptableObject
     {
         /// <summary>
+        /// Readable linear R16 height source for this template's indexed baked slot.
+        /// </summary>
+        /// <remarks>
+        /// A missing binding uses the controller's shared heightmap. The baker requires a resolved source for every slot.
+        /// </remarks>
+        [Tooltip("Per-template R16 heightmap. Leave empty to use the controller's shared heightmap. All resolved height slots must have the same dimensions.")]
+        public Texture2D HeightMap;
+
+        /// <summary>
+        /// Readable linear R16 terrain alpha source for this template's indexed baked slot.
+        /// </summary>
+        /// <remarks>
+        /// This controls terrain height blending and is separate from the rendered alpha-mask texture array.
+        /// A missing binding uses the controller's shared alpha map.
+        /// </remarks>
+        [Tooltip("Per-template R16 terrain alpha map. Leave empty to use the controller's shared alpha map. All resolved alpha slots must have the same dimensions.")]
+        public Texture2D AlphaMap;
+
+        /// <summary>
         /// Source diffuse texture for the decal, packed into the body's PQSDecalData diffuse array by the baker.
         /// </summary>
         [Tooltip("Decal albedo, encoded as a 2-channel diff. The shader reads RG and BA separately and applies (RG - BA) as a delta lerped into the surface color diffs. NOT a normal RGBA albedo. Pair with AlbedoOpacity > 0 to actually see the contribution.")]

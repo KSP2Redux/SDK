@@ -4,6 +4,13 @@ Unity package for developing mods for KSP2 Redux.
 ## Installation
 Install by adding a package into Unity from Git (https://github.com/KSP2Redux/SDK.git)
 
+## Source player import
+
+Select the installed Redux source player in ThunderKit and run the SDK's
+`ImportSourcePlayerToEditor` pipeline. If the selected installation or its
+catalog changes while the previous catalog is loaded, restart Unity and
+run the import again.
+
 ## Linked Addressables
 
 Open `Modding > Linked Addressables > Open Browser...` to create a

@@ -12,7 +12,7 @@ TrueTypeFontImporter:
   - LED Counter 7
   fallbackFontReferences:
   - {fileID: 12800000, guid: cd6c6b61a4a11a04da10f2d70063a157, type: 3}
-  - {fileID: 12800000, guid: 65371478b621e9140b5a744254215d1d, type: 3}
+  - {fileID: 12800000, guid: 703d4ea1a8258f94eb1d8b5945e37500, type: 3}
   - {fileID: 12800000, guid: 5f2fa78a6dd0b014a8e877653fb1cc5a, type: 3}
   customCharacters: 
   fontRenderingMode: 0

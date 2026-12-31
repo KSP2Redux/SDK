@@ -43,11 +43,10 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Validation.Validators.Surface
             if (surfaceMaterial == null) yield break;
 
             PQSDataAuthoring authoring = AuthoringSidecars.Find(pqsData);
-            if (authoring?.smallLayerSlots == null) yield break;
+            if (authoring == null || authoring.smallLayerSlots == null) yield break;
             if (!HasAnyPopulatedSlot(authoring)) yield break;
 
-            string current = Texture2DArrayPacker.ComputeSmallTilesFingerprint(authoring);
-            if (current == authoring.LastSmallTilesPackFingerprint) yield break;
+            if (Texture2DArrayPacker.IsSmallTilesPackCurrent(authoring)) yield break;
 
             string bodyName = body.Data?.bodyName ?? body.gameObject.name;
             PQSData capturedData = pqsData;

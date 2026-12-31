@@ -28,13 +28,14 @@ namespace Ksp2UnityTools.Editor.SDKAssets
         internal static int Compile()
         {
             string projectRoot = Directory.GetParent(Application.dataPath)!.FullName;
-            string sourceRoot = ToAbsolutePath(projectRoot, SDKConfiguration.BasePath + "/Assets");
+            string packageRoot = SDKConfiguration.PackageRoot;
+            string sourceRoot = Path.Combine(packageRoot, "Assets");
             if (!Directory.Exists(sourceRoot))
                 throw new DirectoryNotFoundException(
                     $"Redux SDK asset source was not found at '{sourceRoot}'."
                 );
 
-            SDKScriptIdentityManifest manifest = LoadManifest(projectRoot);
+            SDKScriptIdentityManifest manifest = LoadManifest(packageRoot);
             Dictionary<string, SDKScriptIdentity> scriptIdentities = manifest.ScriptIdentities.ToDictionary(
                 identity => identity.SourceGuid,
                 StringComparer.Ordinal
@@ -101,17 +102,16 @@ namespace Ksp2UnityTools.Editor.SDKAssets
             return generatedFiles.Count;
         }
 
-        private static SDKScriptIdentityManifest LoadManifest(string projectRoot)
+        private static SDKScriptIdentityManifest LoadManifest(string packageRoot)
         {
-            string manifestAssetPath = SDKConfiguration.BasePath + "/Editor/SDKAssets/ScriptIdentityManifest.json";
-            string manifestPath = ToAbsolutePath(projectRoot, manifestAssetPath);
+            string manifestPath = Path.Combine(packageRoot, "Editor", "SDKAssets", "ScriptIdentityManifest.json");
             if (!File.Exists(manifestPath))
                 throw new FileNotFoundException("The SDK script identity manifest is missing.", manifestPath);
 
             var manifest = JsonUtility.FromJson<SDKScriptIdentityManifest>(File.ReadAllText(manifestPath));
             if (manifest is not { Version: COMPILER_VERSION } || manifest.ScriptIdentities.Count == 0)
                 throw new InvalidDataException(
-                    $"The SDK script identity manifest at '{manifestAssetPath}' is invalid or unsupported."
+                    $"The SDK script identity manifest at '{manifestPath}' is invalid or unsupported."
                 );
 
             return manifest;

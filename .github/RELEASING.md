@@ -8,6 +8,12 @@ The weekly label is optional. When omitted, the helper uses the current UTC ISO 
 
 The SDK tag remains annotated and points to the exact SDK commit pinned by the game. The registry publisher takes the version from that tag and writes it into the published archive's `package.json`; it preserves the pinned source files and records their original manifest version. No version-only commit or game gitlink change is required to label a release.
 
+For the converted player, prepare the mod package with the Redux game's
+`scripts/prepare-sdk-package.py`. Pass a fresh output directory, the pinned
+`--sdk-commit`, and the snapshot `--version`. The exported editor assembly
+references the imported game DLL. The package receipt records the commit,
+version and tarball SHA-256. Use `--working-tree` for a local review archive.
+
 Push the SDK tag first and verify that the public registry version reports the pinned `gitHead`. Only then publish the matching template commit and lightweight tag. Templates use `https://upm.ksp2redux.org`, package `ksp2redux.sdk`, and the exact full version. The SDK Manager understands both these full versions and older bare weekly tags.
 
 Examples of successive release series are `0.2.9-26w43a`, `0.2.10-26w44a`, and `0.3.0-27w01a`. These are examples, not configured defaults. Existing bare weekly tags keep their recorded registry versions; snapshots before the package rename use the historical `0.10.0` series.

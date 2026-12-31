@@ -24,7 +24,7 @@
             <engine:Toggle name="enable-smoothing-toggle" label="Smooth terrain"
                            tooltip="Apply smoothing-pad height behavior (replace blend, height offset 1, height scale tracks terrain). Disabled when the decal toggle is off." />
             <editor:ObjectField name="decal-template-field" label="Decal template"
-                                type="PQSDecal, Assembly-CSharp"
+                                type="PQSDecal, Ksp2Redux"
                                 allow-scene-objects="false"
                                 tooltip="Optional PQSDecal asset the placed landmark adopts. Leave empty to use the SDK's default smoothing-pad template."
                                 class="decal-inspector-field unity-base-field__aligned" />

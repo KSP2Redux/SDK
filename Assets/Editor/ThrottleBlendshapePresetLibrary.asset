@@ -11,5 +11,5 @@ MonoBehaviour:
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: 446a6ec498134c14d82fbe3b80e8516d, type: 3}
   m_Name: ThrottleBlendshapePresetLibrary
-  m_EditorClassIdentifier: Assembly-CSharp-Editor::KSP.Editor.ThrottleBlendshapePresetLibrary
+  m_EditorClassIdentifier: "ksp2community.ksp2unitytools.editor::KSP.Editor.ThrottleBlendshapePresetLibrary"
   Presets: []

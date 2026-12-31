@@ -180,9 +180,8 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Inspectors
         /// Builds a Subzone-tier biome foldout for the given tier and biome channel.
         /// </summary>
         /// <remarks>
-        /// Active only when SUB_ZONES_ENABLED. Per-biome normal textures across all 8 tier-3/4
-        /// slots are repacked into the shared _SubZonesNormalTextureArray subasset whenever a
-        /// slot is reassigned.
+        /// Active only when SUB_ZONES_ENABLED. Reassigning a normal repacks the source
+        /// textures for all four tiers into the shared _SubZonesNormalTextureArray subasset.
         /// </remarks>
         /// <param name="material">The surface material whose subzone-tier properties are edited.</param>
         /// <param name="pqsDataSO">SerializedObject wrapping the bound PQSData for mirrored fields.</param>
@@ -257,8 +256,8 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Inspectors
             foldout.Add(MaterialPropertyFields.PqsDataTexture(
                 pqsDataAuthoringSO, normalsArrayPath,
                 "Normal",
-                $"Per-biome tier-{tier} normal map for biome {c}. Assigned textures across all 8 " +
-                "tier-3/4 slots are packed into the shared _SubZonesNormalTextureArray subasset " +
+                $"Per-biome tier-{tier} normal map for biome {c}. Assigned textures from all four " +
+                "tiers are packed into the shared _SubZonesNormalTextureArray subasset " +
                 "automatically. All assigned textures must share width, height, format, and mip count.",
                 onChanged: Repack
             ));

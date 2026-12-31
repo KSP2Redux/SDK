@@ -10,7 +10,10 @@ TrueTypeFontImporter:
   includeFontData: 1
   fontNames:
   - HarmonyOS Sans TC
-  fallbackFontReferences: []
+  fallbackFontReferences:
+  - {fileID: 12800000, guid: 09beaa06325936147827272bdd2b684e, type: 3}
+  - {fileID: 12800000, guid: 2382815148498f24896159550acad819, type: 3}
+  - {fileID: 12800000, guid: b14152d3b43015c46a0025bbd84a7936, type: 3}
   customCharacters: 
   fontRenderingMode: 0
   ascentCalculationMode: 1

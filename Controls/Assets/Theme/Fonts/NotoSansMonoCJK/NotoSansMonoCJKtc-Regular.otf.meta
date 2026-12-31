@@ -11,7 +11,8 @@ TrueTypeFontImporter:
   fontNames:
   - Noto Sans Mono CJK TC
   fallbackFontReferences:
-  - {fileID: 12800000, guid: c2fbc08ed5e03ed4e9c5826244bb53f4, type: 3}
+  - {fileID: 12800000, guid: 2382815148498f24896159550acad819, type: 3}
+  - {fileID: 12800000, guid: 09beaa06325936147827272bdd2b684e, type: 3}
   customCharacters: 
   fontRenderingMode: 0
   ascentCalculationMode: 1

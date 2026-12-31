@@ -14,6 +14,16 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Authoring
     public class PQSDataAuthoring : ScriptableObject
     {
         /// <summary>
+        /// Per-biome (R, G, B, A) source normal textures for subzone tier 1.
+        /// </summary>
+        public Texture2D[] subzone1Normals = new Texture2D[4];
+
+        /// <summary>
+        /// Per-biome (R, G, B, A) source normal textures for subzone tier 2.
+        /// </summary>
+        public Texture2D[] subzone2Normals = new Texture2D[4];
+
+        /// <summary>
         /// Per-biome (R, G, B, A) source normal textures for subzone tier 3.
         /// </summary>
         /// <remarks>
@@ -39,6 +49,20 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Authoring
         /// stored here - they live on the body's surface Material as before.
         /// </remarks>
         public SmallLayerSlot[] smallLayerSlots = new SmallLayerSlot[16];
+
+        /// <summary>
+        /// Optional 4096 by 4096 linear R16 biome source with one packed type and color index per subcell.
+        /// </summary>
+        /// <remarks>
+        /// A zero word leaves the subcell uncovered. Otherwise bit 15 is set, bits 0 through 4
+        /// hold the biome type, and bits 5 through 10 hold the color index.
+        /// </remarks>
+        public Texture2D BiomeLookupSource;
+
+        /// <summary>
+        /// Existing biome lookup asset to update in place when it is also assigned to the owning PQSData.
+        /// </summary>
+        public BiomeLookupHashTable BiomeLookupBakeTarget;
 
         /// <summary>
         /// Per-channel KSP2BiomeType assignments consumed by the biome lookup baker.

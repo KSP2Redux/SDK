@@ -11,8 +11,9 @@ TrueTypeFontImporter:
   fontNames:
   - JetBrains Mono-Regular
   fallbackFontReferences:
-  - {fileID: 12800000, guid: ef4714f8a9dc9a646aa289ee8229627c, type: 3}
-  - {fileID: 12800000, guid: 0054e47f555043b4e8dabb3f52d48a71, type: 3}
+  - {fileID: 12800000, guid: 09beaa06325936147827272bdd2b684e, type: 3}
+  - {fileID: 12800000, guid: 2382815148498f24896159550acad819, type: 3}
+  - {fileID: 12800000, guid: b14152d3b43015c46a0025bbd84a7936, type: 3}
   customCharacters: 
   fontRenderingMode: 0
   ascentCalculationMode: 1
