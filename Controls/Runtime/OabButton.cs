@@ -17,6 +17,7 @@ namespace UitkForKsp2.Controls
                 if (_textLabel != null)
                 {
                     _textLabel.text = value;
+                    _textLabel.EnableInClassList("oab-button__label--cyrillic", ContainsCyrillic(value));
                 }
                 else
                 {
@@ -39,6 +40,19 @@ namespace UitkForKsp2.Controls
             _innerContainer = CreateInnerContainer();
             _textLabel = CreateTextLabel();
             BuildVisualTree();
+        }
+
+        private static bool ContainsCyrillic(string value)
+        {
+            if (string.IsNullOrEmpty(value))
+                return false;
+
+            foreach (char character in value)
+            {
+                if (character is >= '\u0400' and <= '\u04FF')
+                    return true;
+            }
+            return false;
         }
 
         private static VisualElement CreateInnerContainer()

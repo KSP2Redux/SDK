@@ -774,10 +774,13 @@
 
 #title-bar > .unity-label {
     -unity-font-definition: var(--font-title-big);
-    -unity-text-align: lower-left;
+    /* Keep the caption on the same row as the back button for every dot font. */
+    height: 32px;
+    -unity-text-align: middle-left;
     -unity-font-style: normal;
     font-size: 28px;
-    margin-bottom: -4px;
+    margin-bottom: 0;
+    padding-bottom: 0;
     color: #f4f5f5;
     letter-spacing: 2px;
     word-spacing: -16px;
@@ -987,6 +990,7 @@
     padding: 0;
     color: rgb(255, 255, 255);
     margin-right: 4px;
+    margin-bottom: 2px;
     flex-shrink: 0;
 }
 
@@ -1073,7 +1077,9 @@
     background-color: rgb(191, 202, 235);
 }
 
-.oab-button.unity-text-element > .oab-button__inner > .oab-button__label {
+.oab-button.unity-text-element > .oab-button__inner > .oab-button__label,
+.oab-button-toggle > .oab-button-toggle__label,
+.oab-button-toggle > .oab-button-toggle-label {
     color: rgb(34, 38, 46);
     -unity-font-definition: url('project://database/Packages/ksp2redux.sdk/Controls/Assets/Theme/Fonts/SFPixelate/SFPixelate%20SDF.asset?fileID=11400000&amp;guid=b74cecddccdf00b47a63d040e8e3821a&type=2#SFPixelate SDF');
     -unity-font-style: bold;
@@ -1081,9 +1087,18 @@
     -unity-text-auto-size: best-fit 8px 16px;
     height: 100%;
     padding-top: 6px;
+    padding-bottom: 3px;
     font-size: 16px;
     position: absolute;
     width: 100%;
+    -unity-text-align: middle-center;
+}
+
+/* Neue Pixel Sans has shorter capitals than SF Pixelate at the same point size. */
+.oab-button.unity-text-element > .oab-button__inner > .oab-button__label.oab-button__label--cyrillic {
+    -unity-text-auto-size: best-fit 8px 20px;
+    padding-top: 4px;
+    padding-bottom: 0;
 }
 
 .oab-button.unity-text-element.destructive {
@@ -1195,20 +1210,6 @@
     border-color: rgb(87, 95, 111);
 }
 
-.oab-button-toggle > .oab-button-toggle__label {
-    color: rgb(34, 38, 46);
-    -unity-font-definition: url('project://database/Packages/ksp2redux.sdk/Controls/Assets/Theme/Fonts/SFPixelate/SFPixelate%20SDF.asset?fileID=11400000&amp;guid=b74cecddccdf00b47a63d040e8e3821a&type=2#SFPixelate SDF');
-    -unity-font-style: bold;
-    -unity-text-generator: advanced;
-    -unity-text-auto-size: best-fit 8px 16px;
-    height: 100%;
-    padding-top: 6px;
-    font-size: 16px;
-    position: absolute;
-    width: 100%;
-    -unity-text-align: middle-center;
-}
-
 .oab-button-toggle > .unity-toggle__input {
     flex-grow: 1;
     background-color: rgb(189, 196, 209);
@@ -1235,20 +1236,6 @@
 
 .oab-button-toggle:checked:hover > .unity-toggle__input {
     background-color: rgb(206, 190, 255);
-}
-
-.oab-button-toggle > .oab-button-toggle-label {
-    color: rgb(34, 38, 46);
-    -unity-font-definition: url('project://database/Packages/ksp2redux.sdk/Controls/Assets/Theme/Fonts/SFPixelate/SFPixelate%20SDF.asset?fileID=11400000&amp;guid=b74cecddccdf00b47a63d040e8e3821a&type=2#SFPixelate SDF');
-    -unity-font-style: bold;
-    -unity-text-generator: advanced;
-    -unity-text-auto-size: best-fit 8px 16px;
-    height: 100%;
-    padding-top: 6px;
-    font-size: 16px;
-    position: absolute;
-    width: 100%;
-    -unity-text-align: middle-center;
 }
 
 /* endregion */
