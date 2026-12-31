@@ -95,10 +95,7 @@ namespace Ksp2UnityTools.Editor.LinkedAddressables
             }
 
             var settings = ThunderKitSettings.GetOrCreateSettings<ThunderKitSettings>();
-            var bundleDirectory = Path.Combine(
-                settings.AddressableAssetsPath,
-                "StandaloneWindows64"
-            );
+            string bundleDirectory = LinkedAddressableRuntimeManifest.ResolveBundleDirectory(settings.AddressableAssetsPath);
             var bundleFileNames = GetBundleFileNames(descriptor).ToArray();
             if (bundleFileNames.Length == 0)
             {

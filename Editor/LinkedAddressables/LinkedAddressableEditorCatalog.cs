@@ -1,3 +1,4 @@
+using Ksp2UnityTools.LinkedAddressables;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -23,8 +24,8 @@ namespace Ksp2UnityTools.Editor.LinkedAddressables
             new List<LinkedAddressableCatalogEntry>();
 
         private static IResourceLocator catalogLocator;
-        private static Func<IResourceLocation, string> previousInternalIdTransform;
         private static string sourceRoot;
+        private static string catalogVersion;
         private static bool isLoading;
 
         public static event Action Changed;
@@ -88,21 +89,19 @@ namespace Ksp2UnityTools.Editor.LinkedAddressables
 
             var settings =
                 ThunderKitSettings.GetOrCreateSettings<ThunderKitSettings>();
-            var configuredSourceRoot = Path.GetFullPath(
-                settings.AddressableAssetsPath
-            );
-            if (
-                !force
-                && IsLoaded
-                && string.Equals(
-                    sourceRoot,
-                    configuredSourceRoot,
-                    StringComparison.OrdinalIgnoreCase
-                )
-                && entries.Count > 0
-            )
+            if (string.IsNullOrWhiteSpace(settings.GamePath))
+                throw new InvalidOperationException("Select a Windows source player in ThunderKit settings before linking game assets.");
+
+            string configuredSourceRoot = Path.GetFullPath(settings.AddressableAssetsPath);
+            string catalogPath = FindCatalogPath(configuredSourceRoot);
+            string version = ReadCatalogHash(catalogPath) ?? File.GetLastWriteTimeUtc(catalogPath).Ticks.ToString();
+            if (IsLoaded)
             {
-                return;
+                // Addressables can return its old locator even when the catalog at the same path was replaced.
+                if (!PathsEqual(sourceRoot, configuredSourceRoot) || catalogVersion != version)
+                    throw new InvalidOperationException("The selected source player or its catalog changed. Restart Unity and reimport the source player before linking assets.");
+                if (!force)
+                    return;
             }
 
             isLoading = true;
@@ -113,8 +112,8 @@ namespace Ksp2UnityTools.Editor.LinkedAddressables
                 catalogLocator = null;
 
                 sourceRoot = configuredSourceRoot;
+                catalogVersion = version;
                 var settingsPath = Path.Combine(sourceRoot, "settings.json");
-                var catalogPath = FindCatalogPath(sourceRoot);
                 if (!File.Exists(settingsPath))
                 {
                     throw new FileNotFoundException(
@@ -124,15 +123,26 @@ namespace Ksp2UnityTools.Editor.LinkedAddressables
                     );
                 }
 
-                InstallInternalIdTransform();
-                InitializeAddressables(settingsPath);
-
-                catalogLocator = Addressables.ResourceLocators.FirstOrDefault(
-                    locator => PathsEqual(locator.LocatorId, catalogPath)
-                );
-                bool loadedHere = catalogLocator == null;
-                if (loadedHere)
-                    catalogLocator = LoadCatalog(catalogPath);
+                // The browser needs the external paths only during the synchronous catalog load.
+                // Leaving this redirect installed also reroutes the mod's own bundles.
+                var previous = Addressables.InternalIdTransformFunc;
+                string bundles = LinkedAddressableRuntimeManifest.ResolveBundleDirectory(sourceRoot);
+                bool loadedHere;
+                try
+                {
+                    Addressables.InternalIdTransformFunc = location => RedirectInternalId(location, bundles, previous);
+                    InitializeAddressables(settingsPath);
+                    catalogLocator = Addressables.ResourceLocators.FirstOrDefault(
+                        locator => PathsEqual(locator.LocatorId, catalogPath)
+                    );
+                    loadedHere = catalogLocator == null;
+                    if (loadedHere)
+                        catalogLocator = LoadCatalog(catalogPath);
+                }
+                finally
+                {
+                    Addressables.InternalIdTransformFunc = previous;
+                }
 
                 entries.Clear();
                 entries.AddRange(EnumerateEntries(catalogLocator));
@@ -389,17 +399,7 @@ namespace Ksp2UnityTools.Editor.LinkedAddressables
             return key.Length == 32 && key.All(Uri.IsHexDigit);
         }
 
-        private static void InstallInternalIdTransform()
-        {
-            if (Addressables.InternalIdTransformFunc == RedirectInternalId)
-                return;
-
-            previousInternalIdTransform =
-                Addressables.InternalIdTransformFunc;
-            Addressables.InternalIdTransformFunc = RedirectInternalId;
-        }
-
-        private static string RedirectInternalId(IResourceLocation location)
+        private static string RedirectInternalId(IResourceLocation location, string bundles, Func<IResourceLocation, string> previous)
         {
             var evaluated = AddressablesRuntimeProperties
                 .EvaluateString(location.InternalId)
@@ -437,18 +437,19 @@ namespace Ksp2UnityTools.Editor.LinkedAddressables
                 )
             )
             {
-                return Path.Combine(
-                        sourceRoot,
-                        "StandaloneWindows64",
-                        fileName
-                    )
-                    .Replace('\\', '/');
+                return Path.Combine(bundles, fileName).Replace('\\', '/');
             }
 
-            return previousInternalIdTransform?.Invoke(location) ?? evaluated;
+            return previous?.Invoke(location) ?? evaluated;
         }
 
-        private static string FindCatalogPath(string root)
+        internal static string ReadCatalogHash(string catalogPath)
+        {
+            string path = Path.ChangeExtension(catalogPath, ".hash");
+            return File.Exists(path) ? File.ReadAllText(path).Trim() : null;
+        }
+
+        internal static string FindCatalogPath(string root)
         {
             var jsonPath = Path.Combine(root, "catalog.json");
             if (File.Exists(jsonPath))
@@ -459,7 +460,7 @@ namespace Ksp2UnityTools.Editor.LinkedAddressables
                 return binaryPath;
 
             throw new FileNotFoundException(
-                $"No catalog.json or catalog.bin exists under '{root}'."
+                $"No catalog.json or catalog.bin exists under '{root}'. Check the source player selected in ThunderKit settings."
             );
         }
 

@@ -92,6 +92,10 @@ namespace Ksp2UnityTools.Editor.LinkedAddressables
             if (entry == null)
                 throw new ArgumentNullException(nameof(entry));
 
+            LinkedAddressableEditorCatalog.EnsureLoaded();
+            if (!LinkedAddressableEditorCatalog.Entries.Contains(entry))
+                throw new InvalidOperationException("The catalog was refreshed. Reselect the asset before creating a link.");
+
             var descriptor = CreateDescriptor(
                 entry.CatalogId,
                 entry.Address,
@@ -119,10 +123,8 @@ namespace Ksp2UnityTools.Editor.LinkedAddressables
                 ThunderKitSettings.GetOrCreateSettings<ThunderKitSettings>();
             var sourceRoot = thunderKitSettings.AddressableAssetsPath;
             var sourceId = thunderKitSettings.PackageName;
-            var catalogPath = FindCatalogPath(sourceRoot);
+            var catalogPath = LinkedAddressableEditorCatalog.FindCatalogPath(sourceRoot);
             var settingsPath = Path.Combine(sourceRoot, "settings.json");
-            var hashPath = Path.ChangeExtension(catalogPath, ".hash");
-            var catalogHash = File.Exists(hashPath) ? File.ReadAllText(hashPath).Trim() : string.Empty;
             var stableId = ComputeStableId(
                 sourceId,
                 catalogId,
@@ -137,8 +139,8 @@ namespace Ksp2UnityTools.Editor.LinkedAddressables
                 StableId = stableId,
                 DisplayName = Path.GetFileNameWithoutExtension(address),
                 SourceId = sourceId,
-                CatalogId = catalogId,
-                CatalogHash = catalogHash,
+                CatalogId = CatalogKey(catalogId),
+                CatalogHash = LinkedAddressableEditorCatalog.ReadCatalogHash(catalogPath) ?? string.Empty,
                 CatalogFileName = Path.GetFileName(catalogPath),
                 SettingsFileName = File.Exists(settingsPath)
                     ? Path.GetFileName(settingsPath)
@@ -181,29 +183,61 @@ namespace Ksp2UnityTools.Editor.LinkedAddressables
                 );
 
             Directory.CreateDirectory(outputDirectory);
-            var displayName = MakeSafeFileName(descriptor.DisplayName);
-            var assetPath =
-                $"{outputDirectory}/{displayName}-{descriptor.StableId.Substring(0, 12)}."
-                + LinkedAddressableAssetImporter.Extension;
+            string assetPath = LinkPath(descriptor, outputDirectory);
             var json = JsonUtility.ToJson(descriptor, true);
-            if (
-                File.Exists(assetPath)
-                && string.Equals(
-                    File.ReadAllText(assetPath),
-                    json,
-                    StringComparison.Ordinal
-                )
-                && AssetDatabase.LoadMainAssetAtPath(assetPath) != null
-            )
+            bool unchanged = File.Exists(assetPath) && File.ReadAllText(assetPath) == json;
+            if (!unchanged || !Imported())
             {
-                LinkedAddressableRuntimeManifestBuilder.Rebuild(false);
-                return assetPath;
+                if (!unchanged)
+                    File.WriteAllText(assetPath, json, Encoding.UTF8);
+
+                AssetDatabase.ImportAsset(assetPath, ImportAssetOptions.ForceSynchronousImport | ImportAssetOptions.ForceUpdate);
+                if (!Imported())
+                    throw new InvalidOperationException($"Could not import '{descriptor.Address}' from the selected game. See the Console for the import error.");
             }
 
-            File.WriteAllText(assetPath, json, Encoding.UTF8);
-            AssetDatabase.ImportAsset(assetPath, ImportAssetOptions.ForceSynchronousImport);
             LinkedAddressableRuntimeManifestBuilder.Rebuild(false);
             return assetPath;
+
+            bool Imported()
+            {
+                var type = Type.GetType(descriptor.AssetType, false);
+                return type != null && type.IsInstanceOfType(AssetDatabase.LoadMainAssetAtPath(assetPath)) &&
+                    LinkedAddressableEditorIdentity.LoadSourceMap(assetPath)?.Objects.Count > 0;
+            }
+        }
+
+        private static string CatalogKey(string id) => Path.IsPathRooted(id) ? Path.GetFileName(id) : id;
+
+        private static string LinkPath(LinkedAddressableDescriptor descriptor, string directory)
+        {
+            string name = MakeSafeFileName(descriptor.DisplayName);
+            const string extension = LinkedAddressableAssetImporter.Extension;
+            string PathFor(string id) => $"{directory}/{name}-{id.Substring(0, 12)}.{extension}";
+            string path = PathFor(descriptor.StableId);
+            if (File.Exists(path))
+                return path;
+
+            // Older catalogs used numeric internal IDs. When linking the same asset again, keep its
+            // descriptor path and importer ID so references to the original object survive the update.
+            string[] candidates = Directory.GetFiles(directory, $"{name}-????????????.{extension}");
+            if (candidates.Length != 1)
+                return path;
+
+            string previous = candidates[0].Replace('\\', '/');
+            var old = LinkedAddressableAssetImporter.ReadDescriptor(previous);
+            if (old?.StableId is not { Length: 64 } || previous != PathFor(old.StableId))
+                return path;
+
+            bool legacy = string.IsNullOrEmpty(old.CatalogHash) && int.TryParse(old.InternalId, out _);
+            if (old.SchemaVersion != descriptor.SchemaVersion || old.SourceId != descriptor.SourceId ||
+                CatalogKey(old.CatalogId) != CatalogKey(descriptor.CatalogId) ||
+                old.Address != descriptor.Address || old.AssetType != descriptor.AssetType ||
+                (!legacy && old.InternalId != descriptor.InternalId))
+                return path;
+
+            descriptor.StableId = old.StableId;
+            return previous;
         }
 
         public static string ComputeStableId(
@@ -217,7 +251,7 @@ namespace Ksp2UnityTools.Editor.LinkedAddressables
             var identity = string.Join(
                 "\n",
                 sourceId ?? string.Empty,
-                catalogId ?? string.Empty,
+                CatalogKey(catalogId) ?? string.Empty,
                 address ?? string.Empty,
                 internalId ?? string.Empty,
                 assetType ?? string.Empty
@@ -251,21 +285,6 @@ namespace Ksp2UnityTools.Editor.LinkedAddressables
                 )
                 .Select(group => group.First())
                 .ToList();
-        }
-
-        private static string FindCatalogPath(string sourceRoot)
-        {
-            var jsonPath = Path.Combine(sourceRoot, "catalog.json");
-            if (File.Exists(jsonPath))
-                return jsonPath;
-
-            var binaryPath = Path.Combine(sourceRoot, "catalog.bin");
-            if (File.Exists(binaryPath))
-                return binaryPath;
-
-            throw new FileNotFoundException(
-                $"No catalog.json or catalog.bin exists under '{sourceRoot}'."
-            );
         }
 
         private static string MakeSafeFileName(string value)

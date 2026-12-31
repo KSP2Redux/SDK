@@ -56,6 +56,7 @@ namespace Ksp2UnityTools.LinkedAddressables
         public static string RuntimeFailure { get; private set; }
 
         public static string ResolvedSourceRoot { get; private set; }
+        private static string _bundleDirectory;
 
         public static AssetBundle TargetAssetBundle => targetAssetBundle;
 
@@ -123,6 +124,7 @@ namespace Ksp2UnityTools.LinkedAddressables
             TranslatedSceneLoaded = false;
             RuntimeFailure = null;
             ResolvedSourceRoot = null;
+            _bundleDirectory = null;
             LinkStatusChanged = null;
         }
 
@@ -302,6 +304,7 @@ namespace Ksp2UnityTools.LinkedAddressables
                 }
             }
 
+            _bundleDirectory = LinkedAddressableRuntimeManifest.ResolveBundleDirectory(ResolvedSourceRoot);
             var missingBundle = runtimeManifest
                 .Entries.Where(entry => entry?.Descriptor?.Dependencies != null)
                 .SelectMany(entry => entry.Descriptor.Dependencies)
@@ -312,17 +315,12 @@ namespace Ksp2UnityTools.LinkedAddressables
                 )
                 .Where(fileName => !string.IsNullOrWhiteSpace(fileName))
                 .Distinct(StringComparer.OrdinalIgnoreCase)
-                .FirstOrDefault(
-                    fileName =>
-                        !File.Exists(
-                            Path.Combine(ResolvedSourceRoot, "StandaloneWindows64", fileName)
-                        )
-                );
+                .FirstOrDefault(fileName => !File.Exists(Path.Combine(_bundleDirectory, fileName)));
             if (!string.IsNullOrWhiteSpace(missingBundle))
             {
                 error =
                     $"The Addressables bundle '{missingBundle}' is missing under "
-                    + $"'{Path.Combine(ResolvedSourceRoot, "StandaloneWindows64")}'.";
+                    + $"'{_bundleDirectory}'.";
                 return false;
             }
 
@@ -959,11 +957,7 @@ namespace Ksp2UnityTools.LinkedAddressables
             )
             {
                 var fileName = Path.GetFileName(evaluated);
-                var externalPath = Path.Combine(
-                        ResolvedSourceRoot,
-                        "StandaloneWindows64",
-                        fileName
-                    );
+                var externalPath = Path.Combine(_bundleDirectory, fileName);
                 if (
                     ExternalBundleFileNames.Contains(fileName)
                     || (

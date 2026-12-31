@@ -136,10 +136,7 @@ namespace Ksp2UnityTools.Editor.LinkedAddressables
                 StringComparison.OrdinalIgnoreCase);
             if (copySource)
             {
-                CopyDirectory(
-                    manifest.SourceRoot,
-                    externalAddressablesDirectory
-                );
+                CopySource(manifest.SourceRoot, externalAddressablesDirectory);
             }
             else
             {
@@ -303,6 +300,7 @@ namespace Ksp2UnityTools.Editor.LinkedAddressables
                     );
             }
 
+            string bundleDirectory = LinkedAddressableRuntimeManifest.ResolveBundleDirectory(manifest.SourceRoot);
             var missingBundles = manifest
                 .Entries.Where(entry => entry?.Descriptor?.Dependencies != null)
                 .SelectMany(entry => entry.Descriptor.Dependencies)
@@ -313,14 +311,7 @@ namespace Ksp2UnityTools.Editor.LinkedAddressables
                 )
                 .Where(fileName => !string.IsNullOrWhiteSpace(fileName))
                 .Distinct(StringComparer.OrdinalIgnoreCase)
-                .Select(
-                    fileName =>
-                        Path.Combine(
-                            manifest.SourceRoot,
-                            "StandaloneWindows64",
-                            fileName
-                        )
-                )
+                .Select(fileName => Path.Combine(bundleDirectory, fileName))
                 .Where(path => !File.Exists(path))
                 .ToArray();
             if (missingBundles.Length > 0)
@@ -420,7 +411,15 @@ namespace Ksp2UnityTools.Editor.LinkedAddressables
             return required;
         }
 
-        private static void CopyDirectory(string source, string destination)
+        private static void CopySource(string root, string destination)
+        {
+            // An upgraded installation can still have bundles from a previous catalog under aa.
+            CopyDirectory(root, destination, skipPlatform: true);
+            string bundles = LinkedAddressableRuntimeManifest.ResolveBundleDirectory(root);
+            CopyDirectory(bundles, Path.Combine(destination, "StandaloneWindows64"));
+        }
+
+        private static void CopyDirectory(string source, string destination, bool skipPlatform = false)
         {
             var sourceDirectory = new DirectoryInfo(source);
             if (!sourceDirectory.Exists)
@@ -436,6 +435,9 @@ namespace Ksp2UnityTools.Editor.LinkedAddressables
 
             foreach (var child in sourceDirectory.GetDirectories())
             {
+                if (skipPlatform && child.Name.Equals("StandaloneWindows64", StringComparison.OrdinalIgnoreCase))
+                    continue;
+
                 CopyDirectory(
                     child.FullName,
                     Path.Combine(destination, child.Name)

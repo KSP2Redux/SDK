@@ -234,7 +234,7 @@ namespace Ksp2UnityTools.Editor.LinkedAddressables
             return result;
         }
 
-        private static LinkedAddressableSourceMap LoadSourceMap(
+        internal static LinkedAddressableSourceMap LoadSourceMap(
             string descriptorPath
         )
         {
