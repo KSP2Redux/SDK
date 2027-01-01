@@ -40,6 +40,12 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Authoring
         public Texture2D[] subzone4Normals = new Texture2D[4];
 
         /// <summary>
+        /// True once this sidecar has supplied the complete set of packed subzone normals.
+        /// An empty replacement sidecar cannot safely remove the previous array's slices.
+        /// </summary>
+        [HideInInspector] public bool HasPackedSubzoneNormals;
+
+        /// <summary>
         /// Per-(biome, layer) small-layer slots holding the optional <see cref="SmallLayerMaterial" /> reference plus per-field override toggles and values, indexed by [biome * 4 + layer].
         /// </summary>
         /// <remarks>

@@ -1,5 +1,6 @@
 ﻿using System.Collections.Generic;
 using KSP;
+using Ksp2UnityTools.Editor.PlanetAuthoring.Tools;
 using UnityEditor;
 using UnityEngine;
 using Ksp2UnityTools.Editor.Validation;
@@ -30,7 +31,15 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Validation.Validators.Body
                 yield break;
 
             var instanceRoots = new List<GameObject>();
-            CollectPrefabInstanceRoots(body.gameObject, instanceRoots);
+            GameObject scaled = PrefabUtility.GetOutermostPrefabInstanceRoot(body) ?? body.gameObject;
+            CollectPrefabInstanceRoots(scaled, instanceRoots);
+            // Authoring scenes normally have sibling Scaled and Local roots.
+            var pqs = BodyResolver.FindPqs(body);
+            if (pqs != null && !pqs.transform.IsChildOf(scaled.transform))
+            {
+                GameObject local = PrefabUtility.GetOutermostPrefabInstanceRoot(pqs) ?? pqs.gameObject;
+                CollectPrefabInstanceRoots(local, instanceRoots);
+            }
 
             var pending = new List<string>();
             foreach (GameObject root in instanceRoots)
@@ -43,7 +52,7 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Validation.Validators.Body
                 yield break;
 
             string list = string.Join(", ", pending);
-            string message = $"The body's prefab hierarchy has unapplied overrides on: {list}. Open the prefab overrides dropdown on each and Apply All so authoring changes (e.g. placed decals) ship with the body.";
+            string message = $"Unapplied prefab overrides on {list}. Stop the preview to clear temporary changes, then review Overrides on each prefab. Apply only the edits you want to ship, including placed decals.";
             yield return new ValidationIssue(Code, ValidationSeverity.Warning, message);
         }
 

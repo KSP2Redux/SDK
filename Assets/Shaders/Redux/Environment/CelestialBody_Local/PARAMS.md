@@ -287,10 +287,10 @@ identical parameter shapes.
 |---|---|---|
 | `_SmallAlbedoArray` | 2D Array | The pool of albedo tiles. One slice per material (e.g. one for grass, one for sand, one for granite). |
 | `_SmallNormalArray` | 2D Array | The pool of normal+packed tiles. Each slice's `RGBA` is `(smoothness, normalY, AO, normalX)` packed (DXT5nm-style). Metallic is not in here, it comes from `_SmallMetalArray`. |
-| `_SmallMetalArray` | 2D Array | The pool of metallic-mask tiles. Sampled `R` channel is the per-tile metallic value. |
+| `_SmallMetalArray` | 2D Array | Optional metallic masks. Supply the red channel for every occupied slot or leave all masks empty for zero metallic strength. |
 | `_SmallBiome<C>` | Vector(4) | `(layer1, layer2, layer3, layer4)` slice indices for this biome. `-1` disables that layer slot. |
 | `_SmallEnable<C>` | Vector(4) | Per-layer "active" toggle, 0 or 1 per layer. Use to mute a layer without resetting its slice index. |
-| `_SmallHeightWeight<C>` | Vector(4) | Per-layer master weight applied before height/slope gating. Treat as the layer's "global intensity" — 0 hides it, 1 makes it eligible everywhere this biome is active. |
+| `_SmallHeightWeight<C>` | Vector(4) | Per-layer weight before height and slope filters. Zero hides a layer and one makes it eligible throughout the biome. When subzones are enabled, `_SmallSubzoneWeight<C><i>` replaces this weight. |
 | `_SmallWeightSoftness<C>` | Vector(4) | Per-layer height-blend softness. Lower values produce sharper transitions between layers (e.g. crisp snow line); higher values produce softer feathering. |
 
 #### 3.6.2 Per-layer placement (height / slope / peak/cavity)

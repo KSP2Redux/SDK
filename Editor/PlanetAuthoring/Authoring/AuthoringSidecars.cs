@@ -137,6 +137,12 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Authoring
             if (string.IsNullOrEmpty(sidecarPath)) return null;
             var existing = AssetDatabase.LoadAssetAtPath<T>(sidecarPath);
             if (existing != null) return existing;
+            // CreateAsset replaces an existing file, including a sidecar whose script failed to import.
+            if (File.Exists(sidecarPath))
+            {
+                Debug.LogError($"Cannot load {sidecarPath} as {typeof(T).Name}. Restore or move the existing file before creating a new sidecar.", runtimeAsset);
+                return null;
+            }
             EnsureFolderExists(Path.GetDirectoryName(sidecarPath)?.Replace('\\', '/'));
             var sidecar = ScriptableObject.CreateInstance<T>();
             AssetDatabase.CreateAsset(sidecar, sidecarPath);

@@ -1,5 +1,6 @@
 using KSP;
 using KSP.Rendering.Planets;
+using Ksp2UnityTools.Editor.IO;
 using Ksp2UnityTools.Editor.PlanetAuthoring.Tools;
 using Ksp2UnityTools.Editor.PlanetAuthoring.Validation;
 using UnityEditor;
@@ -86,9 +87,7 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Inspectors.Planet
             if (Body == null)
                 return null;
 
-            string path = EditorUtility.IsPersistent(Body)
-                ? AssetDatabase.GetAssetPath(Body)
-                : PrefabUtility.GetPrefabAssetPathOfNearestInstanceRoot(Body.gameObject);
+            string path = PathUtils.GetPrefabOrAssetPath(Body, Body.gameObject);
             return string.IsNullOrEmpty(path) ? null : System.IO.Path.GetDirectoryName(path)?.Replace('\\', '/');
         }
 
@@ -103,8 +102,9 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Inspectors.Planet
             if (EditorUtility.IsPersistent(Body))
                 return Body.transform.root.gameObject;
 
-            var source = PrefabUtility.GetCorrespondingObjectFromOriginalSource(Body.gameObject);
-            return source != null ? source.transform.root.gameObject : null;
+            // A variant has its own orbit and mod owner. Its original source can be a different moon.
+            string path = PathUtils.GetPrefabOrAssetPath(Body, Body.gameObject);
+            return string.IsNullOrEmpty(path) ? null : AssetDatabase.LoadAssetAtPath<GameObject>(path);
         }
 
         /// <summary>

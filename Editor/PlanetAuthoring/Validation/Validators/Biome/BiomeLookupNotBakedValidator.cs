@@ -25,8 +25,7 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Validation.Validators.Biome
         public IEnumerable<ValidationIssue> Validate(CoreCelestialBodyData body)
         {
             if (body == null) yield break;
-            var pqs = BodyResolver.FindPqsIncludingAsset(body);
-            PQSData pqsData = PlanetAuthoringSession.AuthoredData(pqs);
+            PQSData pqsData = BodyResolver.FindEditableData(body);
             if (pqsData == null || pqsData.PlanetBiomeHashTable != null)
                 yield break;
 
@@ -38,10 +37,15 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Validation.Validators.Biome
                 || !System.Array.Exists(sidecar.biomeChannelMapping, biome => biome != PQSData.KSP2BiomeType.NONE)))
                 yield break;
 
-            PQSData captured = pqsData;
             var fixes = new[]
             {
-                new ValidationFix("Bake biome lookup", () => BiomeLookupBaker.Bake(captured)),
+                new ValidationFix("Bake biome lookup", () =>
+                {
+                    if (pqsData != null && BodyResolver.FindEditableData(body) == pqsData)
+                    {
+                        BiomeLookupBaker.Bake(pqsData);
+                    }
+                }),
             };
             yield return new ValidationIssue(
                 Code,

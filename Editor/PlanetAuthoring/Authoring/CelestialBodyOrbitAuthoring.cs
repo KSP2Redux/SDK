@@ -1,8 +1,12 @@
+using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
 using KSP;
 using KSP.Sim;
 using Ksp2UnityTools.Editor.Modding;
+using Ksp2UnityTools.Editor.PlanetAuthoring.Inspectors.Planet;
+using UnityEditor;
 using UnityEngine;
 
 namespace Ksp2UnityTools.Editor.PlanetAuthoring.Authoring
@@ -13,8 +17,7 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Authoring
     /// <remarks>
     /// A body's orbit is not in its JSON. The game reads it from the galaxy definition, which a body joins through a
     /// patch. In a mod this sidecar is a <see cref="TextAssetGenerator" />, so the build writes the patch into the mod,
-    /// where SpaceWarp runs it as a mod script. In a project without a mod the planet inspector writes the same patch
-    /// beside the body as a checked-in Lua file.
+    /// where SpaceWarp runs it as a mod script. Source projects keep their own bodies in the galaxy definition.
     /// </remarks>
     public class CelestialBodyOrbitAuthoring : TextAssetGenerator
     {
@@ -112,7 +115,46 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Authoring
         }
 
         /// <inheritdoc />
-        public override bool ShouldGenerate => BodyName != null && !string.IsNullOrEmpty(ParentBody);
+        public override bool ShouldGenerate => GetValidationError() == null;
+
+        internal string GalaxyKey => string.IsNullOrEmpty(GalaxyDefinitionKey)
+            ? SerializedSavedGame.DEFAULT_GALAXY_DEFINITION_KEY
+            : GalaxyDefinitionKey;
+
+        internal string GetValidationError()
+        {
+            string body = BodyName;
+            if (string.IsNullOrWhiteSpace(body))
+                return "Assign a Scaled prefab with a body name before writing the galaxy patch.";
+            if (!BodyJsonExport.IsValidBodyName(body))
+                return $"Body name '{body}' is not valid for a galaxy patch file.";
+            string path = AssetDatabase.GetAssetPath(this);
+            if (path.EndsWith($"_{nameof(CelestialBodyOrbitAuthoring)}.asset", StringComparison.Ordinal) &&
+                path.Contains("/Data/") && path != AuthoringSidecars.GetSidecarPath<CelestialBodyOrbitAuthoring>(ScaledPrefab))
+                return $"The orbit at '{path}' points to a different body's Scaled prefab. Assign its own Scaled prefab before building.";
+
+            if (string.IsNullOrWhiteSpace(ParentBody) || ParentBody != ParentBody.Trim())
+                return $"Set a parent body for '{body}' without leading or trailing spaces.";
+            if (ParentBody == body)
+                return $"Body '{body}' cannot orbit itself.";
+            if (GalaxyKey != GalaxyKey.Trim())
+                return $"Check the galaxy name for '{body}' for leading or trailing spaces.";
+            if (!double.IsFinite(SemiMajorAxis) || SemiMajorAxis <= 0)
+                return $"The semi-major axis for '{body}' must be a positive, finite distance in metres.";
+            if (!double.IsFinite(Eccentricity) || Eccentricity < 0 || Eccentricity >= 1)
+                return $"The eccentricity for '{body}' must be at least zero and less than one.";
+            if (!double.IsFinite(Inclination) || !double.IsFinite(LongitudeOfAscendingNode) ||
+                !double.IsFinite(ArgumentOfPeriapsis) || !double.IsFinite(MeanAnomalyAtEpoch) || !double.IsFinite(Epoch))
+                return $"The orbit angles, anomaly and epoch for '{body}' must be finite.";
+            if (!float.IsFinite(LowerCamVsSmaRatio) || !float.IsFinite(UpperCamVsSmaRatio) || !float.IsFinite(TextureOffset) ||
+                !IsFinite(OrbitColor) || !IsFinite(NodeColor))
+                return $"The orbit line settings and colours for '{body}' must be finite.";
+
+            return null;
+        }
+
+        private static bool IsFinite(Color color) =>
+            float.IsFinite(color.r) && float.IsFinite(color.g) && float.IsFinite(color.b) && float.IsFinite(color.a);
 
         /// <inheritdoc />
         public override string PathInMod => $"patches/{PatchFileName}";
@@ -129,6 +171,10 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Authoring
         /// </remarks>
         public override string Generate()
         {
+            string error = GetValidationError();
+            if (error != null)
+                throw new InvalidOperationException(error);
+
             string bodyName = BodyName;
             CoreCelestialBodyData body = ScaledPrefab.GetComponent<CoreCelestialBodyData>();
             string prefabKey = body.Core.data.assetKeySimulation ?? string.Empty;
@@ -138,21 +184,29 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Authoring
             }
 
             // The stock galaxy keeps its own patch call, so patches written before galaxies could be chosen stay current
-            bool isDefaultGalaxy = string.IsNullOrEmpty(GalaxyDefinitionKey) ||
-                GalaxyDefinitionKey == SerializedSavedGame.DEFAULT_GALAXY_DEFINITION_KEY;
+            bool isDefaultGalaxy = GalaxyKey == SerializedSavedGame.DEFAULT_GALAXY_DEFINITION_KEY;
             string galaxyDescription = isDefaultGalaxy ? "the default galaxy" : GalaxyDefinitionKey;
             string patchCall = isDefaultGalaxy
                 ? $"PM.Planets:PatchDefaultGalaxy(\"Add{bodyName}\")"
-                : $"PM.Planets:PatchGalaxy(\"{GalaxyDefinitionKey}\", \"Add{bodyName}\")";
+                : $"PM.Planets:PatchGalaxy(\"{Escape(GalaxyKey)}\", \"Add{bodyName}\")";
+
+            // The galaxy must not keep an optional moon when its body JSON is filtered out.
+            Mod mod = GalaxyEntry.FindMod(this);
+            var entry = BodyJsonExport.FindDefinition(body, mod);
+            if (entry != null)
+            {
+                string owner = mod != null ? mod.id : FeatureCatalog.REDUX_MOD_ID;
+                patchCall += FeatureSelectors(entry.labels, owner);
+            }
 
             var lua = new StringBuilder();
-            lua.AppendLine($"-- Adds {bodyName} to {galaxyDescription}. Written by the planet inspector from {name}, so edit the orbit there.");
+            lua.AppendLine($"-- Adds {bodyName} to {SingleLine(galaxyDescription)}. Written by the planet inspector from {SingleLine(name)}, so edit the orbit there.");
             lua.AppendLine($"{patchCall}:Early():First():Do(function(galaxy)");
             lua.AppendLine($"    galaxy:Add(\"{bodyName}\", function(body)");
-            lua.AppendLine($"        body.PrefabKey = \"{prefabKey}\"");
-            lua.AppendLine($"        body.referenceBodyGuid = \"{ParentBody}\"");
+            lua.AppendLine($"        body.PrefabKey = \"{Escape(prefabKey)}\"");
+            lua.AppendLine($"        body.referenceBodyGuid = \"{Escape(ParentBody)}\"");
             lua.AppendLine("        body.OrbitProperties = {");
-            lua.AppendLine($"            referenceBodyGuid = \"{ParentBody}\",");
+            lua.AppendLine($"            referenceBodyGuid = \"{Escape(ParentBody)}\",");
             lua.AppendLine($"            inclination = {Number(Inclination)},");
             lua.AppendLine($"            eccentricity = {Number(Eccentricity)},");
             lua.AppendLine($"            semiMajorAxis = {Number(SemiMajorAxis)},");
@@ -173,6 +227,26 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Authoring
             lua.AppendLine("end)");
             return lua.ToString();
         }
+
+        internal static string FeatureSelectors(IEnumerable<string> labels, string owner)
+        {
+            var (required, excluded) = AssetFeatureLabels.Read(labels, owner);
+            var selectors = new StringBuilder();
+            foreach (string id in required)
+            {
+                selectors.Append($":Feature(\"{Escape(id)}\")");
+            }
+            foreach (string id in excluded)
+            {
+                selectors.Append($":NoFeature(\"{Escape(id)}\")");
+            }
+            return selectors.ToString();
+        }
+
+        private static string SingleLine(string value) => value.Replace('\r', ' ').Replace('\n', ' ');
+
+        private static string Escape(string value) =>
+            value.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\r", "\\r").Replace("\n", "\\n");
 
         private static string Number(double value) => value.ToString("R", CultureInfo.InvariantCulture);
 

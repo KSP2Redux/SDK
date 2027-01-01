@@ -31,10 +31,23 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Validation.Validators.Surface
         /// <inheritdoc />
         public IEnumerable<ValidationIssue> Validate(CoreCelestialBodyData body)
         {
-            if (body?.Core?.data == null) yield break;
+            if (body == null || body.Core?.data == null)
+                yield break;
+
             PQS pqs = BodyResolver.FindPqsIncludingAsset(body);
-            if (pqs == null) yield break;
-            if (pqs.data != null) yield break;
+            if (pqs == null)
+                yield break;
+
+            PQSData data = PlanetAuthoringSession.AuthoredData(pqs);
+            if (data != null)
+            {
+                string error = BodySurfaceBakerOperation.CheckPqsDataOwnership(body, data);
+                if (error != null)
+                {
+                    yield return new ValidationIssue("PQS_DATA_OWNERSHIP", ValidationSeverity.Error, error);
+                }
+                yield break;
+            }
 
             CoreCelestialBodyData captured = body;
             PQS capturedPqs = pqs;
@@ -47,6 +60,9 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Validation.Validators.Surface
 
         private static void CreateEmptyPqsData(CoreCelestialBodyData body, PQS pqs)
         {
+            if (body == null || pqs == null || pqs.data != null || BodyResolver.FindPqsIncludingAsset(body) != pqs)
+                return;
+
             string bodyName = body.Core?.data?.bodyName;
             if (string.IsNullOrEmpty(bodyName))
                 bodyName = body.gameObject != null ? body.gameObject.name : "Body";
@@ -61,6 +77,10 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Validation.Validators.Surface
 
             Undo.RecordObject(pqs, "Assign PQSData");
             pqs.data = data;
+            if (PrefabUtility.IsPartOfPrefabInstance(pqs))
+            {
+                PrefabUtility.RecordPrefabInstancePropertyModifications(pqs);
+            }
             EditorUtility.SetDirty(pqs);
         }
     }

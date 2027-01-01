@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Linq;
 using KSP;
 using KSP.Rendering.Planets;
+using KSP.Sim;
+using Ksp2UnityTools.Editor.API;
 using Ksp2UnityTools.Editor.Localization.Export;
 using Ksp2UnityTools.Editor.PlanetAuthoring.Authoring;
 using Ksp2UnityTools.Editor.PlanetAuthoring.Overlays;
@@ -64,8 +66,12 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Inspectors.Planet
         private PlanetInspectorView(PlanetInspectorContext context)
         {
             Context = context;
+            GameObject prefab = context.ScaledPrefabAsset();
+            UsesSourceGalaxy = Redux.ReduxAssets.IsSourceOnly && prefab != null && KSP2UnityTools.FindParentMod(prefab) == null;
             Root = new VisualElement();
         }
+
+        internal bool UsesSourceGalaxy { get; }
 
         /// <summary>
         /// Gets the bodies and serialized objects the inspector edits.
@@ -322,17 +328,28 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Inspectors.Planet
             if (_jsonChip == null)
                 return;
 
-            SetChipState(_jsonChip, _jsonState == BodyJsonState.Saved ? ReadinessState.Ready : ReadinessState.Warning);
+            bool registered = _jsonState is BodyJsonState.Saved or BodyJsonState.SourceDefined;
+            SetChipState(_jsonChip, registered ? ReadinessState.Ready : ReadinessState.Warning);
             _jsonChip.text = _jsonState switch
             {
                 BodyJsonState.Saved => "Body JSON saved",
                 BodyJsonState.OutOfDate => "Body JSON out of date",
                 BodyJsonState.Missing => "Body JSON missing",
+                BodyJsonState.InvalidName => "Check body name",
+                BodyJsonState.Unregistered => "Body JSON unregistered",
+                BodyJsonState.RegisteredElsewhere => "Body JSON registered elsewhere",
+                BodyJsonState.SourceDefined => "Body JSON in source",
                 _ => "Not a prefab",
             };
-            _jsonChip.tooltip = _jsonState == BodyJsonState.NoPrefab
-                ? "Save the body as a prefab to give it a JSON."
-                : BodyJsonExport.GetPath(Context.Body);
+            _jsonChip.tooltip = _jsonState switch
+            {
+                BodyJsonState.NoPrefab => "Save the body as a prefab to give it a JSON.",
+                BodyJsonState.InvalidName => "Give the body its own name without path characters or leading or trailing spaces.",
+                BodyJsonState.Unregistered => "Save Body JSON again to register it in the celestial bodies group for this project or mod.",
+                BodyJsonState.RegisteredElsewhere => "A different file already defines this body in the mod. Save Body JSON will show its path without overwriting it.",
+                BodyJsonState.SourceDefined => $"Edit {BodyJsonExport.GetPath(Context.Body)} directly. The Scaled prefab contains only part of the definition.",
+                _ => BodyJsonExport.GetPath(Context.Body),
+            };
 
             var status = Root.Q<Label>("json-status");
             if (status != null)
@@ -390,12 +407,17 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Inspectors.Planet
 
             GameObject prefab = Context.ScaledPrefabAsset();
             CelestialBodyOrbitAuthoring orbit = prefab != null ? AuthoringSidecars.FindOrbit(prefab) : null;
-            GalaxyEntryState state = GalaxyEntry.GetState(orbit);
-            bool ready = state is GalaxyEntryState.Written or GalaxyEntryState.BuiltWithMod;
+            GalaxyEntryState state = UsesSourceGalaxy
+                ? GalaxyEntry.SourceState(orbit != null ? orbit.GalaxyKey : SerializedSavedGame.DEFAULT_GALAXY_DEFINITION_KEY, Context.BodyName)
+                : GalaxyEntry.GetState(orbit);
+            bool ready = state is GalaxyEntryState.Written or GalaxyEntryState.BuiltWithMod or GalaxyEntryState.SourceDefined;
             SetChipState(_galaxyChip, ready ? ReadinessState.Ready : ReadinessState.Warning);
             _galaxyChip.text = state switch
             {
                 GalaxyEntryState.NoOrbit => "Not in galaxy",
+                GalaxyEntryState.Invalid => "Invalid orbit",
+                GalaxyEntryState.SourceDefined => "In source galaxy",
+                GalaxyEntryState.SourceMissing => "Check source galaxy",
                 GalaxyEntryState.Missing => "Galaxy patch missing",
                 GalaxyEntryState.OutOfDate => "Galaxy patch out of date",
                 _ => "In galaxy",
@@ -513,13 +535,7 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Inspectors.Planet
             if (Context.Pqs == null)
                 return;
 
-            string prefabPath = AssetDatabase.GetAssetPath(Context.Body);
-            if (string.IsNullOrEmpty(prefabPath))
-            {
-                prefabPath = PrefabUtility.GetPrefabAssetPathOfNearestInstanceRoot(Context.Body.gameObject);
-            }
-
-            string folder = string.IsNullOrEmpty(prefabPath) ? "Assets" : System.IO.Path.GetDirectoryName(prefabPath)?.Replace('\\', '/');
+            string folder = Context.BodyFolder() ?? "Assets";
             string assetPath = AssetDatabase.GenerateUniqueAssetPath($"{folder}/{PlanetAuthoringNaming.PqsData(Context.BodyName)}");
             var data = ScriptableObject.CreateInstance<PQSData>();
             AssetDatabase.CreateAsset(data, assetPath);

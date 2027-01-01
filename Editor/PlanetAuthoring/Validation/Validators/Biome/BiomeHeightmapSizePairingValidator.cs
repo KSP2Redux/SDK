@@ -11,7 +11,7 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Validation.Validators.Biome
     /// Warns when the biome mask and global heightmap have different resolutions.
     /// </summary>
     /// <remarks>
-    /// PQS samples the two textures at parallel UVs. Mismatched resolutions cause biome boundaries to drift relative to the terrain features the artist painted them on.
+    /// PQS samples both maps at corresponding UVs. Different resolutions can be intentional.
     /// </remarks>
     public sealed class BiomeHeightmapSizePairingValidator : IPlanetValidator
     {
@@ -33,7 +33,7 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Validation.Validators.Biome
             if (height.width == mask.width && height.height == mask.height)
                 yield break;
 
-            string message = $"Biome mask resolution ({mask.width}x{mask.height}) does not match global heightmap resolution ({height.width}x{height.height}). Biome boundaries will drift relative to terrain features.";
+            string message = $"The biome mask ({mask.width}x{mask.height}) and heightmap ({height.width}x{height.height}) have different resolutions. Verify that their UV layouts and biome boundaries line up. Different resolutions are valid when aligned.";
             yield return new ValidationIssue(Code, ValidationSeverity.Warning, message);
         }
     }

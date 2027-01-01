@@ -7,6 +7,7 @@ using Ksp2UnityTools.Editor.API;
 using Ksp2UnityTools.Editor.Modding;
 using Ksp2UnityTools.Editor.PlanetAuthoring.Authoring;
 using Ksp2UnityTools.Editor.PlanetAuthoring.ResourceMaps;
+using Newtonsoft.Json;
 using UnityEditor;
 using UnityEditor.AddressableAssets;
 using UnityEditor.AddressableAssets.Settings;
@@ -33,6 +34,15 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Inspectors.Planet
 
         /// <summary>The project's checked-in patch matches the orbit.</summary>
         Written,
+
+        /// <summary>The orbit cannot produce a usable galaxy entry.</summary>
+        Invalid,
+
+        /// <summary>The source galaxy already contains the body.</summary>
+        SourceDefined,
+
+        /// <summary>The body could not be found in the source galaxy.</summary>
+        SourceMissing,
     }
 
     /// <summary>
@@ -42,12 +52,125 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Inspectors.Planet
     public static class GalaxyEntry
     {
         /// <summary>
-        /// The addressables label Redux's own Lua patches load from.
+        /// The addressables label for legacy project patches.
         /// </summary>
         /// <remarks>
-        /// Set by ReduxInternalModRegister as Redux's AddressableScriptLabel. A body outside any mod is Redux's own.
+        /// Source projects load their galaxy directly and do not run these patches.
         /// </remarks>
         public const string PROJECT_PATCH_LABEL = "redux_patches";
+
+        // The inspector refreshes every second. Read each definition once until the project changes.
+        private static readonly Dictionary<string, HashSet<string>> SourceBodies = new(StringComparer.Ordinal);
+
+        static GalaxyEntry() => EditorApplication.projectChanged += SourceBodies.Clear;
+
+        internal static GalaxyEntryState SourceState(string key, string bodyName)
+        {
+            if (!SourceBodies.TryGetValue(key, out HashSet<string> names))
+            {
+                names = ReadSourceBodies(key);
+                SourceBodies.Add(key, names);
+            }
+
+            return names.Contains(bodyName) ? GalaxyEntryState.SourceDefined : GalaxyEntryState.SourceMissing;
+        }
+
+        private static HashSet<string> ReadSourceBodies(string key)
+        {
+            var names = new HashSet<string>(StringComparer.Ordinal);
+            AddressableAssetSettings settings = AddressableAssetSettingsDefaultObject.Settings;
+            if (settings == null)
+                return names;
+
+            foreach (AddressableAssetGroup group in settings.groups)
+            {
+                if (group == null)
+                    continue;
+
+                foreach (AddressableAssetEntry entry in group.entries)
+                {
+                    if (entry.address != key)
+                        continue;
+
+                    var source = AssetDatabase.LoadAssetAtPath<TextAsset>(entry.AssetPath);
+                    if (source == null)
+                        continue;
+
+                    try
+                    {
+                        var galaxy = JsonConvert.DeserializeObject<SerializedGalaxyDefinition>(source.text);
+                        if (galaxy?.CelestialBodies == null)
+                            return names;
+
+                        foreach (SerializedCelestialBody body in galaxy.CelestialBodies)
+                        {
+                            if (!string.IsNullOrEmpty(body?.GUID))
+                            {
+                                names.Add(body.GUID);
+                            }
+                        }
+                    }
+                    catch (JsonException error)
+                    {
+                        Debug.LogWarning($"Cannot read galaxy '{key}' from {entry.AssetPath}: {error.Message}", source);
+                    }
+                    return names;
+                }
+            }
+            return names;
+        }
+
+        internal static void ValidateForBuild(IEnumerable<CelestialBodyOrbitAuthoring> orbits, params string[] copiedFolders)
+        {
+            var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var bodies = new Dictionary<(string, string), CelestialBodyOrbitAuthoring>();
+            foreach (CelestialBodyOrbitAuthoring orbit in orbits)
+            {
+                // Creating the sidecar starts a draft. Only a configured parent requests a patch.
+                if (string.IsNullOrEmpty(orbit.ParentBody))
+                    continue;
+
+                string error = orbit.GetValidationError();
+                if (error != null)
+                    throw new InvalidOperationException($"{orbit.name}: {error}");
+                if (!paths.Add(orbit.PathInMod))
+                    throw new InvalidOperationException($"Multiple orbits would write '{orbit.PathInMod}'. Give each body a unique name.");
+
+                Mod mod = FindMod(orbit);
+                if (mod != null && BodyJsonExport.FindDefinition(orbit.ScaledPrefab.GetComponent<CoreCelestialBodyData>(), mod) == null)
+                {
+                    throw new InvalidOperationException(
+                        $"The orbit for '{orbit.BodyName}' has no matching body definition registered in '{mod.id}'. " +
+                        "Apply the Scaled prefab changes and use Save Body JSON before building."
+                    );
+                }
+
+                foreach (string folder in copiedFolders)
+                {
+                    string path = Path.Combine(folder, orbit.PathInMod);
+                    if (File.Exists(path))
+                        throw new InvalidOperationException($"The orbit for '{orbit.BodyName}' would overwrite the copied patch '{path}'. Keep only one galaxy entry.");
+                }
+
+                bodies.Add((orbit.GalaxyKey, orbit.BodyName), orbit);
+            }
+
+            // Only the game sees patches from every installed mod. A parent outside this build
+            // can be supplied by a dependency or by the galaxy definition itself.
+            var chain = new HashSet<string>(StringComparer.Ordinal);
+            foreach (CelestialBodyOrbitAuthoring orbit in bodies.Values)
+            {
+                chain.Clear();
+                CelestialBodyOrbitAuthoring current = orbit;
+                while (bodies.TryGetValue((orbit.GalaxyKey, current.ParentBody), out CelestialBodyOrbitAuthoring parent))
+                {
+                    if (!chain.Add(current.BodyName))
+                        throw new InvalidOperationException($"Circular orbit in '{orbit.GalaxyKey}' between '{current.BodyName}' and its parent '{current.ParentBody}'.");
+
+                    current = parent;
+                }
+            }
+        }
 
         // Stock bodies, for suggesting a parent in a project that has no localization listing its bodies.
         private static readonly string[] STOCK_BODIES =
@@ -81,15 +204,24 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Inspectors.Planet
         /// <returns>The entry's state.</returns>
         public static GalaxyEntryState GetState(CelestialBodyOrbitAuthoring orbit)
         {
-            if (orbit == null || !orbit.ShouldGenerate)
+            if (orbit == null)
                 return GalaxyEntryState.NoOrbit;
-            if (FindMod(orbit) != null)
+            Mod mod = FindMod(orbit);
+            if (mod == null && Redux.ReduxAssets.IsSourceOnly && EditorUtility.IsPersistent(orbit))
+                return SourceState(orbit.GalaxyKey, orbit.BodyName);
+            if (string.IsNullOrEmpty(orbit.ParentBody))
+                return GalaxyEntryState.NoOrbit;
+            if (!orbit.ShouldGenerate)
+                return GalaxyEntryState.Invalid;
+            if (mod != null)
                 return GalaxyEntryState.BuiltWithMod;
 
             string path = ProjectPatchPath(orbit);
             if (!File.Exists(path))
                 return GalaxyEntryState.Missing;
 
+            if (AssetFeatureLabels.EntryOf(path)?.labels.Contains(PROJECT_PATCH_LABEL) != true)
+                return GalaxyEntryState.Missing;
             return File.ReadAllText(path) == orbit.Generate() ? GalaxyEntryState.Written : GalaxyEntryState.OutOfDate;
         }
 
@@ -100,14 +232,24 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Inspectors.Planet
         /// <returns>The message to show.</returns>
         public static string WriteProjectPatch(CelestialBodyOrbitAuthoring orbit)
         {
-            if (orbit == null || !orbit.ShouldGenerate)
+            if (orbit == null)
                 return "Set a parent body before writing the galaxy patch.";
+
+            string error = orbit.GetValidationError();
+            if (error != null)
+                return error;
 
             Mod mod = FindMod(orbit);
             if (mod != null)
                 return $"{orbit.BodyName} is in the mod {mod.id}, whose build writes the patch as {orbit.PathInMod}.";
+            if (Redux.ReduxAssets.IsSourceOnly)
+                return $"Edit '{orbit.GalaxyKey}' directly. Source builds do not load generated project patches.";
 
             string path = ProjectPatchPath(orbit);
+            if (string.IsNullOrEmpty(AssetDatabase.GetAssetPath(orbit.ScaledPrefab)))
+                return "Save the Scaled prefab before writing the galaxy patch.";
+            if (File.Exists(path) && !File.ReadAllText(path).Contains("Written by the planet inspector from "))
+                return $"The existing file '{path}' was not generated by the planet inspector. Move it or edit the patch by hand.";
             File.WriteAllText(path, orbit.Generate());
             AssetDatabase.ImportAsset(path);
 

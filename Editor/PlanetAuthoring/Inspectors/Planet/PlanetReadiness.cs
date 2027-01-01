@@ -93,7 +93,7 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Inspectors.Planet
         /// </summary>
         public static readonly ReadinessChip[] CHIPS =
         {
-            new("Surface bake", "Surface baked", new[] { "SURFACE_BAKE_DRIFT", "SMALL_TILES_PACK_DRIFT" },
+            new("Surface bake", "Surface baked", new[] { "SURFACE_BAKE_DRIFT", "SMALL_TILES_PACK_DRIFT", "PQS_DATA_OWNERSHIP", "MISSING_PQS_DATA" },
                 PlanetInspectorTab.Terrain, "section-bake", IsSolid),
             new("Biome lookup", "Biome lookup baked", new[] { "BIOME_LOOKUP_" },
                 PlanetInspectorTab.Surface, "Biome lookup", IsSolid),

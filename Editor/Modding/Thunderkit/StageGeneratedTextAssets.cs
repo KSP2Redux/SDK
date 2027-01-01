@@ -18,11 +18,16 @@ namespace Ksp2UnityTools.Editor.Modding.Thunderkit
             TextAssets[] textAssetsDatums = pipeline.Manifest.Data.OfType<TextAssets>().ToArray();
             foreach (TextAssets datum in textAssetsDatums)
             {
-                TextAssetGenerator[] assets = AssetDatabase.FindAssets("t:TextAssetGenerator", datum.possibleFolders)
+                string[] folders = datum.possibleFolders?.Where(folder => !string.IsNullOrWhiteSpace(folder)).ToArray();
+                if (folders == null || folders.Length == 0)
+                    continue;
+
+                TextAssetGenerator[] assets = AssetDatabase.FindAssets("t:TextAssetGenerator", folders)
+                    .Distinct()
                     .Select(x =>
                         AssetDatabase.LoadAssetAtPath<TextAssetGenerator>(AssetDatabase.GUIDToAssetPath(x))
                     )
-                    .Where(x => x.ShouldGenerate)
+                    .Where(asset => asset != null && asset.ShouldGenerate)
                     .ToArray();
 
                 foreach (string outputPath in datum.StagingPaths.Select(x => x.Resolve(pipeline, this)))

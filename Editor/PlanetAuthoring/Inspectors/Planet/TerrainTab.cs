@@ -1,6 +1,7 @@
 using System.Globalization;
 using KSP.Rendering.Planets;
 using Ksp2UnityTools.Editor.PlanetAuthoring.Authoring;
+using Ksp2UnityTools.Editor.PlanetAuthoring.Tools;
 using UnityEditor;
 using UnityEditor.UIElements;
 using UnityEngine.UIElements;
@@ -36,10 +37,13 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Inspectors.Planet
                 return;
 
             content.Q("pqs-fields").Bind(context.PqsObject);
+            var dataField = content.Q("pqs-data");
+            view.AddTabRefresh(() => dataField.SetEnabled(PlanetAuthoringSession.Active?.Pqs != context.Pqs));
             var advanced = content.Q("pqs-advanced");
-            if (context.PqsData != null)
+            PQSData data = context.PqsData;
+            if (data != null && BodySurfaceBakerOperation.CheckPqsDataOwnership(context.Body, data) == null)
             {
-                advanced.Bind(new SerializedObject(context.PqsData));
+                advanced.Bind(new SerializedObject(data));
             }
             else
             {
@@ -63,7 +67,7 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Inspectors.Planet
             content.Q("pqs-fields").TrackPropertyValue(dataProperty, _ => view.RebuildTab());
 
             VisualElement sections = content.Q("terrain-sections");
-            HelpBox problem = SurfaceAuthoringBuilder.TryResolve(context.Pqs, out SurfaceAuthoringBuilder.Inputs inputs);
+            HelpBox problem = SurfaceAuthoringBuilder.TryResolve(context.Body, context.Pqs, out SurfaceAuthoringBuilder.Inputs inputs);
             if (problem != null)
             {
                 sections.Add(problem);

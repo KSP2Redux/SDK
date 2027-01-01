@@ -13,8 +13,10 @@ using Ksp2UnityTools.Editor.PlanetAuthoring.Tools;
 using Redux;
 using Redux.Rendering;
 using UnityEditor;
+using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.ResourceManagement.AsyncOperations;
+using UnityEngine.SceneManagement;
 
 namespace Ksp2UnityTools.Editor.PlanetAuthoring
 {
@@ -68,6 +70,8 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring
             PqsGlobalSettingsUnavailable,
             /// <summary>The scene contains more than one celestial body.</summary>
             MultipleBodiesInScene,
+            /// <summary>The local sphere cannot initialize without an assigned renderer.</summary>
+            NoPqsRenderer,
         }
 
         /// <summary>
@@ -188,7 +192,15 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring
         // PQSRenderer.BootForEditor moves a surface material authored on a stand-in shader onto the URP port by
         // handing the PQS an unsaved copy of its PQSData. This is the asset the copy was made from.
         private PQSData _authoredData;
+        private PQSData _previewData;
+        private Material _authoredMaterial;
+        private Material _previewMaterial;
         private int _authoredDirtyCount;
+
+        // Asset replacement invalidates the renderer bindings. Never sync into the replacement.
+        internal bool HasPreviewData => Pqs != null && _previewData != null && _authoredData != null &&
+            Pqs.data == _previewData && _authoredData.materialSettings?.surfaceMaterial == _authoredMaterial &&
+            _previewData.materialSettings?.surfaceMaterial == _previewMaterial;
 
         /// <summary>
         /// Returns the PQSData asset <paramref name="pqs" /> was authored with.
@@ -205,7 +217,10 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring
                 return null;
 
             PlanetAuthoringSession session = Active;
-            return session != null && session.Pqs == pqs && session._authoredData != null ? session._authoredData : pqs.data;
+            if (session == null || session.Pqs != pqs)
+                return pqs.UnscaledData;
+
+            return pqs.data == session._previewData ? session._authoredData : pqs.data;
         }
 
         // Whitelist of PQS fields the boot harness writes. RevertPropertyOverride at End clears
@@ -347,10 +362,12 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring
                 var pqs = BodyResolver.FindPqs(body);
                 if (pqs == null)
                 {
-                    errors.Add(new ReadinessError(ReadinessErrorCode.NoPqsComponent, "No PQS component found in the authoring scene."));
+                    errors.Add(new ReadinessError(ReadinessErrorCode.NoPqsComponent, "Keep one Scaled body and one Local prefab with a PQS in this authoring scene."));
                 }
                 else
                 {
+                    if (pqs.PQSRenderer == null)
+                        errors.Add(new ReadinessError(ReadinessErrorCode.NoPqsRenderer, "Assign a PQSRenderer to the Local prefab before starting the preview."));
                     if (pqs.data == null)
                     {
                         errors.Add(new ReadinessError(ReadinessErrorCode.NoPqsData, "PQS has no PQSData asset assigned."));
@@ -487,25 +504,35 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring
 
             if (Pqs.settings == null)
                 Pqs.settings = EditorPqsBootstrap.PQSGlobalSettings;
-            Pqs.SetCoreCelestialBodyData(Body);
-
-            _authoredData = Pqs.data;
-            PrepareRendererForBoot(Pqs);
-            BindInitialSceneView();
-            // Initialize the decal controller's NativeArray so the first PQS subdivision job does not NRE on it.
-            Tools.DecalControllerHelper.Resolve(Pqs);
-
-            if (!Pqs.BootForEditor())
+            // Setting the body can clone the data for height scaling. The renderer can then
+            // clone it again for the preview shader. Neither copy owns the authoring sidecar.
+            _authoredData = Pqs.UnscaledData;
+            _authoredMaterial = _authoredData.materialSettings?.surfaceMaterial;
+            bool booted = false;
+            try
             {
-                // Renderer already booted - tear it down so its NativeLists don't leak.
-                Pqs.PQSRenderer?.ShutdownForEditor();
-                RestoreAuthoredData();
-                RevertBootHarnessOverrides(Pqs);
-                return false;
+                Pqs.SetCoreCelestialBodyData(Body);
+                PrepareRendererForBoot(Pqs);
+                BindInitialSceneView();
+                Tools.DecalControllerHelper.Resolve(Pqs);
+                booted = Pqs.BootForEditor();
+                if (booted)
+                {
+                    _authoredDirtyCount = AuthoredDirtyCount();
+                }
+                return booted;
             }
-
-            _authoredDirtyCount = AuthoredDirtyCount();
-            return true;
+            finally
+            {
+                _previewData = Pqs.data;
+                _previewMaterial = _previewData != null ? _previewData.materialSettings?.surfaceMaterial : null;
+                if (!booted)
+                {
+                    CameraDriver?.Unbind();
+                    ShutdownPreview();
+                    RevertBootHarnessOverrides(Pqs);
+                }
+            }
         }
 
         // Rises on every write to the authored PQSData or its surface material, including writes that bypass Undo.
@@ -518,21 +545,46 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring
             return EditorUtility.GetDirtyCount(_authoredData) + (material != null ? EditorUtility.GetDirtyCount(material) : 0);
         }
 
-        // Puts the authored PQSData back on the PQS and destroys the preview copy, so the scene never saves a
-        // reference to an object that only existed in memory.
-        private void RestoreAuthoredData()
+        private void ShutdownPreview()
         {
-            PQSData preview = Pqs != null ? Pqs.data : null;
-            PQSData authored = _authoredData;
-            _authoredData = null;
-            if (authored == null || preview == null || preview == authored || EditorUtility.IsPersistent(preview))
-                return;
+            try
+            {
+                if (Pqs != null && Pqs.PQSRenderer != null)
+                {
+                    Pqs.PQSRenderer.ShutdownForEditor();
+                }
+            }
+            finally
+            {
+                RestoreAuthoredData(Pqs, _authoredData, _previewData,
+                    _previewMaterial != _authoredMaterial ? _previewMaterial : null);
+                _authoredData = null;
+                _previewData = null;
+                _authoredMaterial = null;
+                _previewMaterial = null;
+            }
+        }
 
-            Pqs.data = authored;
-            Material previewMaterial = preview.materialSettings?.surfaceMaterial;
-            if (previewMaterial != null && !EditorUtility.IsPersistent(previewMaterial))
-                UnityEngine.Object.DestroyImmediate(previewMaterial);
-            UnityEngine.Object.DestroyImmediate(preview);
+        internal static void RestoreAuthoredData(PQS pqs, PQSData authored, PQSData preview, Material ownedMaterial)
+        {
+            if (pqs != null)
+            {
+                pqs.ReleasePreviewBuffers();
+                pqs.ReleaseHeightSamplerCache();
+                if (pqs.data == preview)
+                {
+                    pqs.data = authored;
+                }
+                pqs.ReleaseHeightScaledData();
+            }
+            if (ownedMaterial != null && !EditorUtility.IsPersistent(ownedMaterial))
+            {
+                UnityEngine.Object.DestroyImmediate(ownedMaterial);
+            }
+            if (preview != null && preview != authored && !EditorUtility.IsPersistent(preview))
+            {
+                UnityEngine.Object.DestroyImmediate(preview);
+            }
         }
 
         private static void PrepareRendererForBoot(PQS pqs)
@@ -616,8 +668,7 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring
             // Reset _computeInitDone so the next preview boot re-runs PQSRenderer.CreateShaders.
             // Without this, GlobalMapScale and per-layer scales stay pinned to first-boot values
             // and PQSData edits never reach the GPU until Unity restarts.
-            Pqs?.PQSRenderer?.ShutdownForEditor();
-            RestoreAuthoredData();
+            ShutdownPreview();
             if (Pqs != null && _hasSnapshot)
             {
                 RevertBootHarnessOverrides(Pqs);
@@ -658,6 +709,8 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring
         private void Subscribe()
         {
             EditorApplication.update += Tick;
+            EditorApplication.quitting += End;
+            EditorSceneManager.sceneClosing += OnSceneClosing;
             AssemblyReloadEvents.beforeAssemblyReload += OnBeforeAssemblyReload;
             EditorApplication.playModeStateChanged += OnPlayModeStateChanged;
             // OnRenderObject does not fire for the PQS in the editor scene context. Drive DrawPlanet
@@ -668,6 +721,8 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring
         private void Unsubscribe()
         {
             EditorApplication.update -= Tick;
+            EditorApplication.quitting -= End;
+            EditorSceneManager.sceneClosing -= OnSceneClosing;
             AssemblyReloadEvents.beforeAssemblyReload -= OnBeforeAssemblyReload;
             EditorApplication.playModeStateChanged -= OnPlayModeStateChanged;
             CameraRenderEvents.OnBeginCamera -= OnCameraPreCull;
@@ -675,7 +730,7 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring
 
         private void OnCameraPreCull(Camera cam)
         {
-            if (!IsAlive || Pqs == null || Pqs.PQSRenderer == null)
+            if (!IsAlive || !HasPreviewData || Pqs.PQSRenderer == null)
                 return;
             if (CameraDriver == null || CameraDriver.BoundCamera == null || cam != CameraDriver.BoundCamera)
                 return;
@@ -702,10 +757,9 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring
             if (!IsAlive)
                 return;
 
-            // Body went away (deleted, scene closed). Tear down rather than NRE.
-            if (Body == null || (Class == BodyClass.SolidSurface && Pqs == null))
+            if (Body == null || (Class == BodyClass.SolidSurface && !HasPreviewData))
             {
-                Debug.LogWarning("[PlanetAuthoringSession] Body or PQS went away mid-session. Ending preview.");
+                Debug.LogWarning("[PlanetAuthoringSession] Body or terrain binding changed. Restart the preview to use the new assets.");
                 End();
                 return;
             }
@@ -748,6 +802,15 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring
             bool scatterChanged = ScatterState != null && ScatterState.Update();
             if (previewChanged || scatterChanged)
                 PlanetPreviewState.RaiseActiveChanged();
+        }
+
+        private void OnSceneClosing(Scene scene, bool removingScene)
+        {
+            // Release the native buffers while both prefab instances are still valid.
+            if ((Body != null && Body.gameObject.scene == scene) || (Pqs != null && Pqs.gameObject.scene == scene))
+            {
+                End();
+            }
         }
 
         private void OnBeforeAssemblyReload()

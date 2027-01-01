@@ -24,6 +24,9 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Validation.Validators.Surface
         public const string Code = "UNSET_TERRAIN_HEIGHT_RANGE";
 
         /// <inheritdoc />
+        public BodyClassFlags AppliesTo => BodyClassFlags.SolidSurface;
+
+        /// <inheritdoc />
         public IEnumerable<ValidationIssue> Validate(CoreCelestialBodyData body)
         {
             if (body == null || body.Core?.data == null)
@@ -36,17 +39,25 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Validation.Validators.Surface
 
             string message = "MinTerrainHeight and MaxTerrainHeight are both 0. Sample the heightmap so camera and physics ranges have correct elevation bounds.";
 
+            PQSData data = PlanetAuthoringSession.AuthoredData(pqs);
             var fixes = new[]
             {
-                new ValidationFix("Recalculate from heightmap", () => RecalculateRange(body, pqs)),
+                new ValidationFix("Recalculate from heightmap", () => RecalculateRange(body, pqs, data)),
             };
 
             yield return new ValidationIssue(Code, ValidationSeverity.Warning, message, fixes);
         }
 
-        private static void RecalculateRange(CoreCelestialBodyData body, PQS pqs)
+        private static void RecalculateRange(CoreCelestialBodyData body, PQS pqs, PQSData data)
         {
-            var result = TerrainHeightRangeCalculator.Compute(pqs);
+            if (body == null || pqs == null || data == null || BodyResolver.FindPqsIncludingAsset(body) != pqs ||
+                PlanetAuthoringSession.AuthoredData(pqs) != data || body.Data == null ||
+                body.Data.MinTerrainHeight != 0.0 || body.Data.MaxTerrainHeight != 0.0)
+                return;
+
+            var result = TerrainHeightRangeCalculator.Compute(pqs, body);
+            if (result.Cancelled)
+                return;
             if (!result.Success)
             {
                 Debug.LogWarning($"[UnsetTerrainHeightRangeValidator] Recalculate failed: {result.FailureReason}");
@@ -54,7 +65,11 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Validation.Validators.Surface
             }
             Undo.RecordObject(body, "Recalculate terrain height range");
             body.Core.data.MinTerrainHeight = result.MinHeight;
-            body.Core.data.MaxTerrainHeight = result.MaxHeight;
+            body.Core.data.MaxTerrainHeight = result.MaximumBound;
+            if (PrefabUtility.IsPartOfPrefabInstance(body))
+            {
+                PrefabUtility.RecordPrefabInstancePropertyModifications(body);
+            }
             EditorUtility.SetDirty(body);
         }
     }

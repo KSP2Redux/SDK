@@ -43,19 +43,28 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Validation.Validators.Surface
         /// <inheritdoc />
         public IEnumerable<ValidationIssue> Validate(CoreCelestialBodyData body)
         {
-            if (body?.Core?.data == null) yield break;
-            PQS pqs = BodyResolver.FindPqsIncludingAsset(body);
-            Material mat = PlanetAuthoringSession.AuthoredData(pqs)?.materialSettings?.surfaceMaterial;
+            if (body == null || body.Core?.data == null)
+                yield break;
+
+            PQSData data = BodyResolver.FindEditableData(body);
+            Material mat = data != null ? data.materialSettings?.surfaceMaterial : null;
             if (mat == null) yield break;
 
-            Material captured = mat;
+            void Repair()
+            {
+                if (BodyResolver.CanEditSurface(body, data, mat))
+                {
+                    StampDefaults(mat);
+                }
+            }
+
             if (mat.HasVector(DistancesProp) && mat.GetVector(DistancesProp) == Vector4.zero)
             {
                 yield return new ValidationIssue(
                     CodeDistancesZero,
                     ValidationSeverity.Error,
                     $"Surface material '{mat.name}' has _DistanceResampleDistances at (0,0,0,0). The body will render as fully discarded fragments. Stamp the documented defaults.",
-                    new[] { new ValidationFix("Stamp default cascade", () => StampDefaults(captured)) });
+                    new[] { new ValidationFix("Stamp default cascade", Repair) });
             }
 
             if (mat.HasVector(UvScalesProp) && mat.GetVector(UvScalesProp) == UniformOnes)
@@ -64,7 +73,7 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Validation.Validators.Surface
                     CodeUvScalesUniform,
                     ValidationSeverity.Warning,
                     $"Surface material '{mat.name}' has _DistanceResampleUVScales at (1,1,1,1). Every distance tier samples at the same density, so the cascade has no detail step-up at closer ranges.",
-                    new[] { new ValidationFix("Stamp default cascade", () => StampDefaults(captured)) });
+                    new[] { new ValidationFix("Stamp default cascade", Repair) });
             }
         }
 

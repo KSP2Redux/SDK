@@ -253,14 +253,21 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Inspectors
                 "shader. Not used by CPU collider/scatter sampling."
             ));
 
-            foldout.Add(MaterialPropertyFields.PqsDataTexture(
-                pqsDataAuthoringSO, normalsArrayPath,
-                "Normal",
-                $"Per-biome tier-{tier} normal map for biome {c}. Assigned textures from all four " +
-                "tiers are packed into the shared _SubZonesNormalTextureArray subasset " +
-                "automatically. All assigned textures must share width, height, format, and mip count.",
-                onChanged: Repack
-            ));
+            if (pqsDataAuthoringSO == null)
+            {
+                foldout.Add(new HelpBox("Save and assign the PQSData asset before editing subzone normals.", HelpBoxMessageType.Warning));
+            }
+            else
+            {
+                foldout.Add(MaterialPropertyFields.PqsDataTexture(
+                    pqsDataAuthoringSO, normalsArrayPath,
+                    "Normal",
+                    $"Per-biome tier-{tier} normal map for biome {c}. Assigned textures from all four " +
+                    "tiers are packed into the shared _SubZonesNormalTextureArray subasset " +
+                    "automatically. All assigned textures must share width, height, format, and mip count.",
+                    onChanged: Repack
+                ));
+            }
 
             foldout.Add(MaterialPropertyFields.UVScaleOffset(
                 material, $"{prefix}Normal{c}UVParams", "Normal UV",

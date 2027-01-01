@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Linq;
 using KSP;
+using KSP.Sim;
 using KSP.Sim.Definitions;
 using Ksp2UnityTools.Editor.API;
 using Ksp2UnityTools.Editor.Localization.Export;
@@ -50,7 +51,7 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Inspectors.Planet
             BuildOrbit(view, content);
             WireGravity(content, body);
             WireTerrainHeight(content, context);
-            WireBlenderHeights(content, body);
+            WireBlenderHeights(content, context);
             content.Q<Button>("save-json").clicked += view.SaveJson;
             content.Q<Button>("export-localizations").clicked += () => LocExportFlow.RunForAsset(context.Body);
             content.Q("features-slot").Add(AssetFeaturesSection.Build(
@@ -90,6 +91,18 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Inspectors.Planet
             PlanetInspectorContext context = view.Context;
             GameObject prefab = context.ScaledPrefabAsset();
             CelestialBodyOrbitAuthoring orbit = prefab != null ? AuthoringSidecars.FindOrbit(prefab) : null;
+            var status = content.Q<Label>("galaxy-status");
+            var write = content.Q<Button>("galaxy-write");
+            if (view.UsesSourceGalaxy)
+            {
+                PlanetInspectorView.SetShown(content.Q("orbit-missing"), false);
+                PlanetInspectorView.SetShown(content.Q("orbit-fields"), false);
+                PlanetInspectorView.SetShown(write, false);
+                string key = orbit != null ? orbit.GalaxyKey : SerializedSavedGame.DEFAULT_GALAXY_DEFINITION_KEY;
+                PlanetInspectorView.ShowLabel(status, $"Edit the orbit in '{key}' directly. Source builds read that definition and do not run generated project patches.");
+                return;
+            }
+
             PlanetInspectorView.SetShown(content.Q("orbit-missing"), orbit == null);
             PlanetInspectorView.SetShown(content.Q("orbit-fields"), orbit != null);
 
@@ -106,8 +119,6 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Inspectors.Planet
                 view.RebuildTab();
             };
 
-            var status = content.Q<Label>("galaxy-status");
-            var write = content.Q<Button>("galaxy-write");
             if (orbit == null)
             {
                 PlanetInspectorView.SetShown(write, false);
@@ -140,14 +151,20 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Inspectors.Planet
             {
                 GalaxyEntryState state = GalaxyEntry.GetState(orbit);
                 PlanetInspectorView.SetShown(write, state is GalaxyEntryState.Missing or GalaxyEntryState.OutOfDate or GalaxyEntryState.Written);
-                PlanetInspectorView.ShowLabel(status, state switch
+                string message = state switch
                 {
+                    GalaxyEntryState.Invalid => orbit.GetValidationError(),
                     GalaxyEntryState.NoOrbit => "Set a parent body to put this body in the galaxy.",
                     GalaxyEntryState.BuiltWithMod => $"The {GalaxyEntry.FindMod(orbit).id} build writes {orbit.PathInMod}, which adds this body to the galaxy.",
-                    GalaxyEntryState.Missing => "The galaxy patch has not been written yet.",
+                    GalaxyEntryState.Missing => "The galaxy patch is missing or is not registered.",
                     GalaxyEntryState.OutOfDate => "The galaxy patch is out of date with this orbit.",
                     _ => $"{GalaxyEntry.ProjectPatchPath(orbit)} is up to date.",
-                });
+                };
+                if (orbit.ShouldGenerate && !(knownBodies ??= GalaxyEntry.KnownBodyNames(context.BodyName)).Contains(orbit.ParentBody))
+                {
+                    message += $" Parent '{orbit.ParentBody}' is not known here. Check the exact name or that another mod supplies it in '{orbit.GalaxyKey}'.";
+                }
+                PlanetInspectorView.ShowLabel(status, message);
             });
         }
 
@@ -210,16 +227,7 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Inspectors.Planet
 
         private static string RecalculateTerrainHeight(PlanetInspectorContext context)
         {
-            TerrainHeightRangeCalculator.Result result;
-            try
-            {
-                EditorUtility.DisplayCancelableProgressBar("Recalculating terrain range", "Sampling heightmap...", 0f);
-                result = TerrainHeightRangeCalculator.Compute(BodyResolver.FindPqs(context.Body));
-            }
-            finally
-            {
-                EditorUtility.ClearProgressBar();
-            }
+            TerrainHeightRangeCalculator.Result result = TerrainHeightRangeCalculator.Compute(context.Pqs, context.Body);
 
             if (result.Cancelled)
                 return $"Cancelled after {result.SampleCount:N0} samples.";
@@ -229,13 +237,15 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Inspectors.Planet
             SerializedObject body = context.BodyObject;
             body.Update();
             body.FindProperty("core.data.MinTerrainHeight").doubleValue = result.MinHeight;
-            body.FindProperty("core.data.MaxTerrainHeight").doubleValue = result.MaxHeight;
+            body.FindProperty("core.data.MaxTerrainHeight").doubleValue = result.MaximumBound;
             body.ApplyModifiedProperties();
-            return $"Updated. Min {result.MinHeight:0.0} m, max {result.MaxHeight:0.0} m. Sampled {result.SampleCount:N0} points, accurate within 1 m for features wider than 1 km.";
+            return $"Sampled {result.SampleCount:N0} points without decals. Min {result.MinHeight:0.0} m, peak {result.MaxHeight:0.0} m. " +
+                $"Saved upper bound {result.MaximumBound:0.0} m.";
         }
 
-        private static void WireBlenderHeights(VisualElement content, SerializedObject body)
+        private static void WireBlenderHeights(VisualElement content, PlanetInspectorContext context)
         {
+            SerializedObject body = context.BodyObject;
             var midLevel = content.Q<DoubleField>("blender-mid-level");
             var strength = content.Q<DoubleField>("blender-strength");
             var seaLevel = content.Q<DoubleField>("blender-sea-level");
@@ -252,7 +262,9 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Inspectors.Planet
             void Preview()
             {
                 PlanetCalculatorsWindow.HeightSolution solution = Solve();
-                bool valid = solution.Radius > 0.0;
+                bool valid = solution.Radius > 0.0 && double.IsFinite(solution.Radius) &&
+                    double.IsFinite(solution.OceanAltitude) && float.IsFinite((float)solution.TerrainHeightScale) &&
+                    solution.TerrainHeightScale >= 0.0;
                 apply.SetEnabled(valid);
                 PlanetInspectorView.ShowLabel(result, valid
                     ? $"Radius {solution.Radius:N1} m, Ocean Altitude {solution.OceanAltitude:N1} m, Terrain Height Scale {solution.TerrainHeightScale:N1} m."
@@ -267,14 +279,41 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Inspectors.Planet
             targetKind.RegisterValueChangedCallback(_ => Preview());
             apply.clicked += () =>
             {
-                PlanetCalculatorsWindow.HeightSolution solution = Solve();
-                body.Update();
-                body.FindProperty("core.data.radius").doubleValue = solution.Radius;
-                body.FindProperty("core.data.oceanAltitude").doubleValue = solution.OceanAltitude;
-                body.FindProperty("core.data.TerrainHeightScale").doubleValue = solution.TerrainHeightScale;
-                body.ApplyModifiedProperties();
+                string error = ApplyHeights(context, Solve());
+                if (error != null)
+                {
+                    PlanetInspectorView.ShowLabel(result, error);
+                }
             };
             Preview();
+        }
+
+        internal static string ApplyHeights(PlanetInspectorContext context, PlanetCalculatorsWindow.HeightSolution solution)
+        {
+            // The renderer reads the Local heightmap. Keep the Scaled body's copy in the
+            // same undo group, using the precision actually stored by the heightmap.
+            double heightScale = solution.TerrainHeightScale;
+            var data = context.PqsData;
+            if (data != null && data.heightMapInfo != null)
+            {
+                string error = BodySurfaceBakerOperation.CheckPqsDataOwnership(context.Body, data);
+                if (error != null)
+                    return error;
+
+                using var surface = new SerializedObject(data);
+                SerializedProperty scale = surface.FindProperty("heightMapInfo.heightMapScale");
+                scale.floatValue = (float)heightScale;
+                heightScale = scale.floatValue;
+                surface.ApplyModifiedProperties();
+            }
+
+            SerializedObject body = context.BodyObject;
+            body.Update();
+            body.FindProperty("core.data.radius").doubleValue = solution.Radius;
+            body.FindProperty("core.data.oceanAltitude").doubleValue = solution.OceanAltitude;
+            body.FindProperty("core.data.TerrainHeightScale").doubleValue = heightScale;
+            body.ApplyModifiedProperties();
+            return null;
         }
     }
 }

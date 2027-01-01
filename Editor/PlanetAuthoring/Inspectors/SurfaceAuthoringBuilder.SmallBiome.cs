@@ -31,6 +31,13 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Inspectors
             var foldout = new Foldout { text = "Small biome detail", value = true };
             foldout.AddToClassList("pqs-inspector-section");
 
+            if (pqsDataAuthoringSO == null)
+            {
+                foldout.Add(new HelpBox("Save and assign the PQSData asset, then reopen the inspector to edit its layers.",
+                    HelpBoxMessageType.Warning));
+                return foldout;
+            }
+
             var helpBox = new HelpBox(string.Empty, HelpBoxMessageType.Warning)
             {
                 style = { display = DisplayStyle.None },
@@ -100,6 +107,8 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Inspectors
 
             matrix.OnSelectionChanged += (_, _) => RebuildDetail();
             matrix.OnTextureChanged += _ => Repack();
+            detailSlot.RegisterCallback<ChangeEvent<float>>(_ => matrix.RefreshAllSummaries());
+            detailSlot.RegisterCallback<ChangeEvent<bool>>(_ => matrix.RefreshAllSummaries());
 
             RebuildDetail();
             return foldout;

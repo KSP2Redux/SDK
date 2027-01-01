@@ -2,36 +2,27 @@ using System;
 using System.Collections.Generic;
 using KSP;
 using KSP.Rendering.Planets;
+using KSP.Sim.Definitions;
+using Redux.Planets;
+using Unity.Collections;
+using Unity.Jobs;
+using Unity.Mathematics;
 using UnityEditor;
 using UnityEngine;
+using Object = UnityEngine.Object;
 
 namespace Ksp2UnityTools.Editor.PlanetAuthoring.Tools
 {
     /// <summary>
-    /// Two-phase sweep that finds the lowest and highest terrain elevations on the body's PQS to
-    /// within ~1 m for any feature wider than ~1 km on the equator.
+    /// Samples a kilometre grid and refines the highest and lowest candidates to metre spacing.
     /// </summary>
-    /// <remarks>
-    /// Phase 1 is a uniform lat/lon grid spaced at the angular equivalent of <see cref="CoarseStepMeters" />
-    /// arc-length on the equator, so smaller bodies sample fewer points and larger bodies sample
-    /// more to maintain the same physical spacing. Phase 2 takes the top <see cref="Candidates" />
-    /// max samples and bottom <see cref="Candidates" /> min samples and recursively halves a 3x3
-    /// mini-grid centered on each until the cell's arc length drops below <see cref="PrecisionMeters" />.
-    /// Drives a cancelable progress bar so the artist can abort without killing the editor.
-    /// </remarks>
     internal static class TerrainHeightRangeCalculator
     {
-        /// <summary>Phase-1 grid spacing as a linear arc length on the body's equator, in meters.</summary>
-        private const double CoarseStepMeters = 1000.0;
-
-        /// <summary>Number of seed cells refined per extreme. Same value used for max and min seeds.</summary>
-        private const int Candidates = 100;
-
-        /// <summary>Refinement stop threshold. Cell is refined until arc length is below this many meters.</summary>
-        private const double PrecisionMeters = 1.0;
-
-        /// <summary>How often to push a progress-bar update (and check for cancellation) during Phase 1.</summary>
-        private const int ProgressUpdateInterval = 50_000;
+        private const double COARSE_STEP_METERS = 1000.0;
+        private const int CANDIDATES = 100;
+        private const double PRECISION_METERS = 1.0;
+        private const int BATCH_SIZE = 32768;
+        private const double HEIGHT_MARGIN = 10.0;
 
         public readonly struct Result
         {
@@ -39,10 +30,14 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Tools
             public readonly bool Cancelled;
             public readonly double MinHeight;
             public readonly double MaxHeight;
-            public readonly int SampleCount;
+            public readonly long SampleCount;
             public readonly string FailureReason;
 
-            private Result(bool success, bool cancelled, double min, double max, int samples, string reason)
+            // The denser project bake can find peaks between these samples. Match its minimum
+            // headroom on uneven ground while keeping a flat reference surface exact.
+            internal double MaximumBound => MaxHeight > MinHeight ? Math.Ceiling(MaxHeight + HEIGHT_MARGIN) : MaxHeight;
+
+            private Result(bool success, bool cancelled, double min, double max, long samples, string reason)
             {
                 Success = success;
                 Cancelled = cancelled;
@@ -52,242 +47,222 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Tools
                 FailureReason = reason;
             }
 
-            public static Result Ok(double min, double max, int samples) => new(true, false, min, max, samples, null);
-            public static Result Cancel(int samples) => new(false, true, 0, 0, samples, null);
+            public static Result Ok(double min, double max, long samples) => new(true, false, min, max, samples, null);
+            public static Result Cancel(long samples) => new(false, true, 0, 0, samples, null);
             public static Result Fail(string reason) => new(false, false, 0, 0, 0, reason);
         }
 
         /// <summary>
-        /// Sweeps the heightmap and returns min/max terrain height in meters relative to sea level.
-        /// Caller is responsible for writing the result back to <see cref="CoreCelestialBodyData" />.
+        /// Samples the authored heightmaps without decals and returns elevations relative to sea level.
         /// </summary>
-        public static Result Compute(PQS pqs)
+        /// <param name="pqs">The local sphere, which can be a prefab with no active preview.</param>
+        /// <param name="body">The body being edited, or null to use the sphere's current body.</param>
+        /// <returns>The measured range, a cancellation, or an explanation of the missing inputs.</returns>
+        public static Result Compute(PQS pqs, CoreCelestialBodyData body = null)
         {
             if (pqs == null)
+                return Result.Fail("This body has no PQS.");
+            if (body == null)
             {
-                return Result.Fail("PQS is missing on this body.");
-            }
-            if (pqs.PQSRenderer == null
-                || pqs.PQSRenderer.PqsDecalController == null
-                || pqs.PQSRenderer.PqsDecalController.PqsDecalData == null)
-            {
-                return Result.Fail("PQS isn't bootstrapped. Enable a planet preview first so the renderer can sample heights.");
+                body = pqs.CoreCelestialBodyData;
             }
 
-            double radius = pqs.CoreCelestialBodyData?.Data?.radius ?? 0.0;
-            if (radius <= 0.0)
-            {
-                return Result.Fail("Body radius is zero or missing.");
-            }
-
-            int samples = 0;
+            // Both the inspector and the validation report use this path. The window that
+            // started the sweep need not still be open when it finishes.
             try
             {
-                double coarseStepDeg = CoarseStepMeters / radius * 180.0 / Math.PI;
-                if (!CoarseSweep(pqs, coarseStepDeg, ref samples,
-                    out var maxSeeds, out var minSeeds, out double rawMinR, out double rawMaxR))
-                {
-                    return Result.Cancel(samples);
-                }
+                return Measure(PlanetAuthoringSession.AuthoredData(pqs), body != null ? body.Data : null,
+                    (message, progress) => EditorUtility.DisplayCancelableProgressBar("Recalculating terrain range", message, progress));
+            }
+            finally
+            {
+                EditorUtility.ClearProgressBar();
+            }
+        }
 
-                double minR = rawMinR;
-                double maxR = rawMaxR;
-                foreach (var seed in maxSeeds)
-                {
-                    double r = RefineCandidate(pqs, seed.Lat, seed.Lon, coarseStepDeg, radius, refineUp: true, ref samples);
-                    if (r > maxR) maxR = r;
-                }
-                foreach (var seed in minSeeds)
-                {
-                    double r = RefineCandidate(pqs, seed.Lat, seed.Lon, coarseStepDeg, radius, refineUp: false, ref samples);
-                    if (r < minR) minR = r;
-                }
+        internal static Result Measure(PQSData data, CelestialBodyData body, Func<string, float, bool> cancel)
+        {
+            if (data == null || data.heightMapInfo == null || data.heightMapInfo.globalHeightMap == null)
+                return Result.Fail("Assign a global heightmap before sampling the terrain.");
+            if (body == null || !double.IsFinite(body.radius) || body.radius <= 0.0 ||
+                Math.Ceiling(2.0 * Math.PI * body.radius / COARSE_STEP_METERS) > int.MaxValue)
+                return Result.Fail("The body radius is missing or outside the supported sampling range.");
+            if (!double.IsFinite(body.oceanAltitude) || !float.IsFinite((float)body.TerrainHeightMultiplier))
+                return Result.Fail("Ocean altitude and terrain height multiplier must be finite.");
+            if (cancel("Preparing heightmaps...", 0f))
+                return Result.Cancel(0);
 
-                if (double.IsInfinity(minR) || double.IsInfinity(maxR))
-                {
-                    return Result.Fail("PQS returned no valid samples.");
-                }
-                return Result.Ok(minR - radius, maxR - radius, samples);
+            // Asset validation also works without a renderer. Never scale the authored asset
+            // in place or sample a preview copy that already has the multiplier applied.
+            PQSData scaled = null;
+            TerrainHeightSamplerCache cache = TerrainHeightSamplerCache.Create(data);
+            try
+            {
+                scaled = BodySurfaceBakerOperation.ResolveHeightInputs(data, (float)body.TerrainHeightMultiplier);
+                TerrainHeightSampler sampler = cache.Build(scaled.heightMapInfo, body.radius, body.oceanAltitude, 0.0, null, false);
+                return Sweep(ref sampler, body.radius, body.oceanAltitude, cancel);
             }
             catch (ObjectDisposedException)
             {
-                return Result.Fail("PQS native buffers were disposed during the sweep. Try again after the editor stabilizes.");
+                return Result.Fail("Terrain data changed during the sweep. Try again after the editor stabilizes.");
+            }
+            finally
+            {
+                Object.DestroyImmediate(cache);
+                if (scaled != null && scaled != data)
+                {
+                    Object.DestroyImmediate(scaled);
+                }
             }
         }
-
-        // ---- Phase 1 -----------------------------------------------------------
 
         private readonly struct Candidate
         {
-            public readonly double Lat;
-            public readonly double Lon;
-            public readonly double SampleR;
-            public Candidate(double lat, double lon, double r) { Lat = lat; Lon = lon; SampleR = r; }
-        }
+            public readonly double Latitude;
+            public readonly double Longitude;
+            public readonly float Height;
 
-        private sealed class CandidateComparer : IComparer<Candidate>
-        {
-            private readonly bool _ascending;
-            public CandidateComparer(bool ascending) { _ascending = ascending; }
-            public int Compare(Candidate a, Candidate b)
+            public Candidate(double latitude, double longitude, float height)
             {
-                int c = _ascending ? a.SampleR.CompareTo(b.SampleR) : b.SampleR.CompareTo(a.SampleR);
-                if (c != 0) return c;
-                // Tiebreak so SortedSet doesn't reject distinct cells with identical sample values.
-                c = a.Lat.CompareTo(b.Lat);
-                if (c != 0) return c;
-                return a.Lon.CompareTo(b.Lon);
+                Latitude = latitude;
+                Longitude = longitude;
+                Height = height;
             }
         }
 
-        private static bool CoarseSweep(
-            PQS pqs,
-            double stepDeg,
-            ref int sampleCount,
-            out List<Candidate> maxSeeds,
-            out List<Candidate> minSeeds,
-            out double rawMinR,
-            out double rawMaxR)
+        private static Result Sweep(ref TerrainHeightSampler sampler, double radius, double oceanAltitude,
+            Func<string, float, bool> cancel)
         {
-            // Ascending comparer for the max-tracker (so .Min is the worst kept value, easy to evict).
-            var maxSet = new SortedSet<Candidate>(new CandidateComparer(ascending: true));
-            // Descending for the min-tracker (so .Min is the worst kept value = largest).
-            var minSet = new SortedSet<Candidate>(new CandidateComparer(ascending: false));
+            int latSteps = Math.Max(2, (int)Math.Ceiling(Math.PI * radius / COARSE_STEP_METERS));
+            int lonSteps = Math.Max(2, (int)Math.Ceiling(2.0 * Math.PI * radius / COARSE_STEP_METERS));
+            double latStep = 180.0 / latSteps;
+            double lonStep = 360.0 / lonSteps;
+            long total = (long)(latSteps + 1) * lonSteps;
+            int capacity = (int)Math.Min(total, BATCH_SIZE);
+            var maxima = new List<Candidate>(CANDIDATES + 1);
+            var minima = new List<Candidate>(CANDIDATES + 1);
+            long samples = 0;
 
-            rawMinR = double.PositiveInfinity;
-            rawMaxR = double.NegativeInfinity;
-
-            int latSteps = Math.Max(2, (int)Math.Ceiling(180.0 / stepDeg));
-            int lonSteps = Math.Max(2, (int)Math.Ceiling(360.0 / stepDeg));
-            long totalCells = (long)(latSteps + 1) * lonSteps;
-            int sinceProgress = 0;
-
-            for (int li = 0; li <= latSteps; li++)
+            // Bound memory and cancellation latency independently of the size of the planet.
+            // Finish the job before calling the editor or returning the sampler's native data.
+            using var directions = new NativeArray<float3>(capacity, Allocator.TempJob, NativeArrayOptions.UninitializedMemory);
+            using var heights = new NativeArray<float>(capacity, Allocator.TempJob, NativeArrayOptions.UninitializedMemory);
+            var job = new TerrainHeightJob { Sampler = sampler, Directions = directions, Heights = heights };
+            while (samples < total)
             {
-                double lat = -90.0 + li * (180.0 / latSteps);
-                for (int oi = 0; oi < lonSteps; oi++)
+                int count = (int)Math.Min(capacity, total - samples);
+                for (int i = 0; i < count; i++)
                 {
-                    double lon = -180.0 + oi * (360.0 / lonSteps);
-                    Vector3 dir = LatLon.GetRelSurfaceNVector(lat, lon);
-                    double r = pqs.GetSurfaceHeight(dir, includeDecals: false);
-                    sampleCount++;
-                    sinceProgress++;
-                    if (r < rawMinR) rawMinR = r;
-                    if (r > rawMaxR) rawMaxR = r;
+                    long index = samples + i;
+                    job.Directions[i] = Direction(-90.0 + index / lonSteps * latStep, -180.0 + index % lonSteps * lonStep);
+                }
 
-                    var cand = new Candidate(lat, lon, r);
-                    InsertBounded(maxSet, cand, keepLargest: true);
-                    InsertBounded(minSet, cand, keepLargest: false);
+                job.Schedule(count, 128).Complete();
+                for (int i = 0; i < count; i++)
+                {
+                    float height = heights[i];
+                    if (!float.IsFinite(height))
+                        return Result.Fail("A terrain sample was not finite. Check the heightmap scales.");
 
-                    if (sinceProgress >= ProgressUpdateInterval)
+                    bool high = maxima.Count < CANDIDATES || height > maxima[^1].Height;
+                    bool low = minima.Count < CANDIDATES || height < minima[^1].Height;
+                    if (!high && !low)
+                        continue;
+
+                    long index = samples + i;
+                    var candidate = new Candidate(-90.0 + index / lonSteps * latStep, -180.0 + index % lonSteps * lonStep, height);
+                    if (high)
                     {
-                        sinceProgress = 0;
-                        float progress = (float)((double)sampleCount / totalCells);
-                        if (EditorUtility.DisplayCancelableProgressBar(
-                            "Recalculating terrain range",
-                            $"Coarse sweep: {sampleCount:N0} of ~{totalCells:N0} samples",
-                            Mathf.Clamp01(progress)))
+                        Insert(maxima, candidate, true);
+                    }
+                    if (low)
+                    {
+                        Insert(minima, candidate, false);
+                    }
+                }
+
+                samples += count;
+                if (cancel($"Coarse sweep: {samples:N0} of {total:N0} samples", 0.95f * samples / total))
+                    return Result.Cancel(samples);
+            }
+
+            double min = minima[0].Height;
+            double max = maxima[0].Height;
+            double step = Math.Min(180.0, COARSE_STEP_METERS / radius * 180.0 / Math.PI);
+            int seedCount = maxima.Count + minima.Count;
+            for (int i = 0; i < seedCount; i++)
+            {
+                if (i % 10 == 0 && cancel($"Refining terrain: {i} of {seedCount} locations", 0.95f + 0.05f * i / seedCount))
+                    return Result.Cancel(samples);
+
+                bool high = i < maxima.Count;
+                Candidate seed = high ? maxima[i] : minima[i - maxima.Count];
+                float height = Refine(ref sampler, seed, step, radius, high, ref samples);
+                if (!float.IsFinite(height))
+                    return Result.Fail("A refined terrain sample was not finite. Check the heightmap scales.");
+
+                max = Math.Max(max, height);
+                min = Math.Min(min, height);
+            }
+
+            if (cancel($"Finished sampling {samples:N0} points", 1f))
+                return Result.Cancel(samples);
+
+            // The job returns metres above the base sphere. Sea level is oceanAltitude above it.
+            return Result.Ok(min - oceanAltitude, max - oceanAltitude, samples);
+        }
+
+        private static void Insert(List<Candidate> seeds, Candidate candidate, bool high)
+        {
+            int index = seeds.Count;
+            while (index > 0 && (high ? candidate.Height > seeds[index - 1].Height : candidate.Height < seeds[index - 1].Height))
+            {
+                index--;
+            }
+            seeds.Insert(index, candidate);
+            if (seeds.Count > CANDIDATES)
+            {
+                seeds.RemoveAt(CANDIDATES);
+            }
+        }
+
+        private static float Refine(ref TerrainHeightSampler sampler, Candidate best, double step, double radius,
+            bool high, ref long samples)
+        {
+            while (step * Math.PI / 180.0 * radius > PRECISION_METERS)
+            {
+                step *= 0.5;
+                Candidate center = best;
+                for (int y = -1; y <= 1; y++)
+                {
+                    for (int x = -1; x <= 1; x++)
+                    {
+                        if (x == 0 && y == 0)
+                            continue;
+
+                        double latitude = Math.Clamp(center.Latitude + y * step, -90.0, 90.0);
+                        double longitude = (center.Longitude + x * step + 540.0) % 360.0 - 180.0;
+                        float height = TerrainHeightSampler.SampleCompiled(ref sampler, Direction(latitude, longitude));
+                        samples++;
+                        if (!float.IsFinite(height))
+                            return height;
+                        if (high ? height > best.Height : height < best.Height)
                         {
-                            maxSeeds = new List<Candidate>(maxSet);
-                            minSeeds = new List<Candidate>(minSet);
-                            return false;
+                            best = new Candidate(latitude, longitude, height);
                         }
                     }
                 }
             }
 
-            maxSeeds = new List<Candidate>(maxSet);
-            minSeeds = new List<Candidate>(minSet);
-            return true;
+            return best.Height;
         }
 
-        private static void InsertBounded(SortedSet<Candidate> set, Candidate c, bool keepLargest)
+        private static float3 Direction(double latitude, double longitude)
         {
-            if (set.Count < Candidates)
-            {
-                set.Add(c);
-                return;
-            }
-            // Min of the set is always the worst-kept value (smallest for max-tracker, largest for min-tracker).
-            var worst = set.Min;
-            bool beats = keepLargest ? c.SampleR > worst.SampleR : c.SampleR < worst.SampleR;
-            if (!beats) return;
-            set.Remove(worst);
-            set.Add(c);
-        }
-
-        // ---- Phase 2 -----------------------------------------------------------
-
-        private static double RefineCandidate(
-            PQS pqs,
-            double startLat,
-            double startLon,
-            double startStepDeg,
-            double radius,
-            bool refineUp,
-            ref int sampleCount)
-        {
-            double lat = startLat;
-            double lon = startLon;
-            double stepDeg = startStepDeg;
-            // Seed best with a fresh sample at the candidate so we always return a valid value
-            // even on the very first iteration.
-            double bestR = SampleAt(pqs, lat, lon, ref sampleCount);
-
-            // Refine until the cell's arc length on the equator drops below the precision target.
-            while (stepDeg * Math.PI / 180.0 * radius > PrecisionMeters)
-            {
-                double half = stepDeg * 0.5;
-                double bestLat = lat;
-                double bestLon = lon;
-                double bestLocal = bestR;
-
-                for (int dy = -1; dy <= 1; dy++)
-                {
-                    for (int dx = -1; dx <= 1; dx++)
-                    {
-                        if (dx == 0 && dy == 0) continue;
-                        double sLat = ClampLat(lat + dy * half);
-                        double sLon = WrapLon(lon + dx * half);
-                        double r = SampleAt(pqs, sLat, sLon, ref sampleCount);
-                        if (refineUp ? r > bestLocal : r < bestLocal)
-                        {
-                            bestLocal = r;
-                            bestLat = sLat;
-                            bestLon = sLon;
-                        }
-                    }
-                }
-
-                lat = bestLat;
-                lon = bestLon;
-                bestR = bestLocal;
-                stepDeg = half;
-            }
-
-            return bestR;
-        }
-
-        private static double SampleAt(PQS pqs, double lat, double lon, ref int sampleCount)
-        {
-            sampleCount++;
-            return pqs.GetSurfaceHeight(LatLon.GetRelSurfaceNVector(lat, lon), includeDecals: false);
-        }
-
-        private static double ClampLat(double lat)
-        {
-            if (lat > 90.0) return 90.0;
-            if (lat < -90.0) return -90.0;
-            return lat;
-        }
-
-        private static double WrapLon(double lon)
-        {
-            // Normalize into [-180, 180). Refinement stays within a tiny neighborhood so this rarely
-            // fires, but covers the case where a candidate sits near the dateline.
-            while (lon >= 180.0) lon -= 360.0;
-            while (lon < -180.0) lon += 360.0;
-            return lon;
+            // Match the single precision radial vector normalized by PQS.GetSurfaceHeight.
+            Vector3 radial = LatLon.GetRelSurfaceNVector(latitude, longitude);
+            Vector3d direction = ((Vector3d)radial).normalized;
+            return new float3((float)direction.x, (float)direction.y, (float)direction.z);
         }
     }
 }

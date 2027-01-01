@@ -32,32 +32,40 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Validation.Validators.Biome
         /// <inheritdoc />
         public IEnumerable<ValidationIssue> Validate(CoreCelestialBodyData body)
         {
-            if (body?.Core?.data == null) yield break;
-            PQS pqs = BodyResolver.FindPqsIncludingAsset(body);
-            var info = PlanetAuthoringSession.AuthoredData(pqs)?.heightMapInfo;
-            Material mat = PlanetAuthoringSession.AuthoredData(pqs)?.materialSettings?.surfaceMaterial;
-            if (info == null || mat == null) yield break;
+            PQSData data = BodyResolver.FindEditableData(body);
+            if (data == null || data.heightMapInfo == null)
+                yield break;
+
+            Material mat = data.materialSettings?.surfaceMaterial;
+            if (mat == null)
+                yield break;
 
             bool keywordOn = mat.IsKeywordEnabled(Keyword);
-            bool hasMask = info.subZoneMask != null;
+            bool hasMask = data.heightMapInfo.subZoneMask != null;
+
+            void Repair()
+            {
+                if (BodyResolver.CanEditSurface(body, data, mat) && data.heightMapInfo != null)
+                {
+                    SetKeyword(mat, data.heightMapInfo.subZoneMask != null);
+                }
+            }
 
             if (hasMask && !keywordOn)
             {
-                Material captured = mat;
                 yield return new ValidationIssue(
                     CodePresentButDisabled,
                     ValidationSeverity.Warning,
                     "Subzone mask assigned but SUB_ZONES_ENABLED keyword is off. Enable the keyword or unassign the mask.",
-                    new[] { new ValidationFix("Enable keyword", () => SetKeyword(captured, true)) });
+                    new[] { new ValidationFix("Enable keyword", Repair) });
             }
             else if (!hasMask && keywordOn)
             {
-                Material captured = mat;
                 yield return new ValidationIssue(
                     CodeEnabledButMissing,
                     ValidationSeverity.Warning,
                     "SUB_ZONES_ENABLED keyword is on but no subzone mask is assigned. Subzone layers will read black and never appear.",
-                    new[] { new ValidationFix("Disable keyword", () => SetKeyword(captured, false)) });
+                    new[] { new ValidationFix("Disable keyword", Repair) });
             }
         }
 

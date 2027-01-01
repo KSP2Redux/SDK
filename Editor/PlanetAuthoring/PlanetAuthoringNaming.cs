@@ -27,6 +27,11 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring
         /// </summary>
         public const string LocalPrefabSuffix = ".Local.prefab";
 
+        // The source project keeps the original bodies in shared Prefabs, Data and Materials
+        // folders. The wizard instead creates one self-contained folder per body.
+        internal const string STOCK_BODIES_ROOT = "Assets/Game/Environments/Celestial Bodies";
+        internal const string SIMULATION_PREFAB_SUFFIX = ".Simulation.prefab";
+
         /// <summary>
         /// Returns the scaled-space prefab file name for <paramref name="key" />.
         /// </summary>

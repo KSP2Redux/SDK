@@ -5,6 +5,7 @@ using KSP;
 using KSP.IO;
 using Ksp2UnityTools.Editor.API;
 using Ksp2UnityTools.Editor.IO;
+using Ksp2UnityTools.Editor.Modding;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using UnityEditor;
@@ -28,19 +29,79 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Inspectors.Planet
 
         /// <summary>The saved JSON matches the body.</summary>
         Saved,
+
+        /// <summary>The serialized body ID is missing or cannot be used in a file name.</summary>
+        InvalidName,
+
+        /// <summary>The game cannot discover this file in its body's content group.</summary>
+        Unregistered,
+
+        /// <summary>The mod already supplies this body through a different file.</summary>
+        RegisteredElsewhere,
+
+        /// <summary>The source definition includes data that does not live on the Scaled prefab.</summary>
+        SourceDefined,
     }
 
     /// <summary>
-    /// Writes a body's JSON next to its Scaled prefab and registers it, and tells whether the saved copy is current.
+    /// Writes and registers a body's JSON and reports whether the saved copy is current.
     /// </summary>
     public static class BodyJsonExport
     {
         private const string CELESTIAL_BODIES_LABEL = "celestial_bodies";
+        private const string STOCK_DEFINITIONS = PlanetAuthoringNaming.STOCK_BODIES_ROOT + "/Definitions/";
 
         private static bool _ioInitialized;
 
+        internal static bool IsValidBodyName(string name) =>
+            !string.IsNullOrWhiteSpace(name) && name.Trim() == name && name.IndexOfAny(Path.GetInvalidFileNameChars()) < 0;
+
+        // A mod may register its body JSON by hand under a different file name. Match the
+        // serialized ID the game loads, then take feature labels from that same entry.
+        internal static AddressableAssetEntry FindDefinition(CoreCelestialBodyData body, Mod mod)
+        {
+            string path = GetPath(body);
+            AddressableAssetEntry entry = path != null ? AssetFeatureLabels.EntryOf(path) : null;
+            if (mod == null)
+                return entry;
+
+            string id = body.Core.data.bodyName;
+            if (entry != null && entry.parentGroup == mod.celestialBodiesGroup && DefinesBody(entry, id))
+                return entry;
+
+            foreach (AddressableAssetGroup group in mod.AllGroups)
+            {
+                if (group == null)
+                    continue;
+
+                foreach (AddressableAssetEntry candidate in group.entries)
+                {
+                    if (DefinesBody(candidate, id))
+                        return candidate;
+                }
+            }
+            return null;
+        }
+
+        private static bool DefinesBody(AddressableAssetEntry entry, string id)
+        {
+            if (!entry.labels.Contains(CELESTIAL_BODIES_LABEL) || !File.Exists(entry.AssetPath))
+                return false;
+
+            try
+            {
+                return JObject.Parse(File.ReadAllText(entry.AssetPath))["data"] is JObject data && (string)data["bodyName"] == id;
+            }
+            catch (JsonException)
+            {
+                // An unrelated malformed file cannot identify this body. The build still
+                // rejects an orbit with no readable definition for its own ID.
+                return false;
+            }
+        }
+
         /// <summary>
-        /// Gets the path the body's JSON is written to.
+        /// Gets the expected path of the body's JSON.
         /// </summary>
         /// <param name="body">The body.</param>
         /// <returns>The asset path, or null when the body is not saved as a prefab.</returns>
@@ -50,7 +111,15 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Inspectors.Planet
             if (string.IsNullOrEmpty(prefabPath))
                 return null;
 
-            return $"{Path.GetDirectoryName(prefabPath)?.Replace('\\', '/')}/{BodyName(body)}.json";
+            string name = body.Core?.data?.bodyName;
+            if (!IsValidBodyName(name))
+                return null;
+
+            // A copied prefab with the old ID must not resolve back to the original body.
+            if (prefabPath == $"{PlanetAuthoringNaming.STOCK_BODIES_ROOT}/Prefabs/{PlanetAuthoringNaming.ScaledPrefab(name)}")
+                return $"{STOCK_DEFINITIONS}{name}.json";
+
+            return $"{Path.GetDirectoryName(prefabPath)?.Replace('\\', '/')}/{name}.json";
         }
 
         /// <summary>
@@ -60,11 +129,23 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Inspectors.Planet
         /// <returns>The JSON's state.</returns>
         public static BodyJsonState GetState(CoreCelestialBodyData body)
         {
+            if (body != null && !IsValidBodyName(body.Core?.data?.bodyName))
+                return BodyJsonState.InvalidName;
+
             string path = GetPath(body);
             if (path == null)
                 return BodyJsonState.NoPrefab;
+
+            Mod mod = PlanetAuthoringAddressables.FindCachedParentMod(body);
+            AddressableAssetEntry entry = FindDefinition(body, mod);
+            if (entry != null && entry.AssetPath != path)
+                return BodyJsonState.RegisteredElsewhere;
             if (!File.Exists(path))
                 return BodyJsonState.Missing;
+            if (entry == null || !entry.labels.Contains(CELESTIAL_BODIES_LABEL))
+                return BodyJsonState.Unregistered;
+            if (path.StartsWith(STOCK_DEFINITIONS, StringComparison.Ordinal))
+                return DefinesBody(entry, body.Data.bodyName) ? BodyJsonState.SourceDefined : BodyJsonState.Unregistered;
 
             return Serialize(body) == File.ReadAllText(path) ? BodyJsonState.Saved : BodyJsonState.OutOfDate;
         }
@@ -76,19 +157,35 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Inspectors.Planet
         /// <returns>The message to show.</returns>
         public static string Save(CoreCelestialBodyData body)
         {
+            if (body != null && !IsValidBodyName(body.Core?.data?.bodyName))
+                return "Choose a valid body name without path characters or leading or trailing spaces before saving its JSON.";
+
             string path = GetPath(body);
             if (path == null || body.Core == null)
                 return "Save the body as a prefab before writing its JSON.";
+
+            // For example, Kerbin's KSC simulation objects exist only in the definition.
+            if (path.StartsWith(STOCK_DEFINITIONS, StringComparison.Ordinal))
+                return $"Edit '{path}' directly. The stock definition contains data that is absent from the Scaled prefab.";
+
+            Mod mod = PlanetAuthoringAddressables.FindCachedParentMod(body);
+            AddressableAssetEntry entry = FindDefinition(body, mod);
+            if (entry != null && entry.AssetPath != path)
+                return $"'{body.Data.bodyName}' is already registered at '{entry.AssetPath}'. Update that file or give this body a unique name.";
 
             Directory.CreateDirectory(Path.GetDirectoryName(path) ?? "Assets");
             File.WriteAllText(path, Serialize(body));
             AssetDatabase.ImportAsset(path);
 
+            // Keep the existing group, address and feature labels on already registered files.
+            if (entry != null && entry.labels.Contains(CELESTIAL_BODIES_LABEL))
+                return $"Saved {path}.";
+
             AddressableAssetGroup group = PlanetAuthoringAddressables.ResolveCelestialBodiesGroup(body);
             if (group == null)
                 return $"Saved {path}. No Celestial Bodies addressables group was found, so make it addressable by hand.";
 
-            AddressablesTools.MakeAddressable(group, path, $"{BodyName(body)}.json", CELESTIAL_BODIES_LABEL);
+            AddressablesTools.MakeAddressable(group, path, $"{body.Data.bodyName}.json", CELESTIAL_BODIES_LABEL);
             AssetDatabase.SaveAssets();
             return $"Saved {path}.";
         }
@@ -98,12 +195,6 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Inspectors.Planet
             EnsureIoInitialized();
             string json = IOProvider.ToJson(body.Core, new JsonSerializerSettings { ReferenceLoopHandling = ReferenceLoopHandling.Ignore });
             return JObject.Parse(json).ToString(Formatting.Indented);
-        }
-
-        private static string BodyName(CoreCelestialBodyData body)
-        {
-            string bodyName = body.Core?.data?.bodyName;
-            return string.IsNullOrEmpty(bodyName) ? body.gameObject.name : bodyName;
         }
 
         // IOProvider registers its converters in an internal Init the editor never runs.

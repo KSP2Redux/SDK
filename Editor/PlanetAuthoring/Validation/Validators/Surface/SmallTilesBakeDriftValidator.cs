@@ -35,22 +35,25 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Validation.Validators.Surface
         public IEnumerable<ValidationIssue> Validate(CoreCelestialBodyData body)
         {
             if (body == null) yield break;
-            PQS pqs = BodyResolver.FindPqsIncludingAsset(body);
-            PQSData pqsData = PlanetAuthoringSession.AuthoredData(pqs);
+            PQSData pqsData = BodyResolver.FindEditableData(body);
             if (pqsData == null) yield break;
 
             Material surfaceMaterial = pqsData.materialSettings?.surfaceMaterial;
             if (surfaceMaterial == null) yield break;
 
             PQSDataAuthoring authoring = AuthoringSidecars.Find(pqsData);
+            string bodyName = body.Data?.bodyName ?? body.gameObject.name;
+            string recoveryError = Texture2DArrayPacker.SmallTileRecoveryError(authoring, surfaceMaterial);
+            if (recoveryError != null)
+            {
+                yield return new ValidationIssue(Code, ValidationSeverity.Warning, $"Body '{bodyName}'. {recoveryError}");
+                yield break;
+            }
             if (authoring == null || authoring.smallLayerSlots == null) yield break;
             if (!HasAnyPopulatedSlot(authoring)) yield break;
 
             if (Texture2DArrayPacker.IsSmallTilesPackCurrent(authoring)) yield break;
 
-            string bodyName = body.Data?.bodyName ?? body.gameObject.name;
-            PQSData capturedData = pqsData;
-            Material capturedMaterial = surfaceMaterial;
             yield return new ValidationIssue(
                 Code,
                 ValidationSeverity.Warning,
@@ -61,7 +64,17 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Validation.Validators.Surface
                 {
                     new ValidationFix(
                         "Force Repack",
-                        () => Texture2DArrayPacker.RepackSmallTiles(capturedData, capturedMaterial)),
+                        () =>
+                        {
+                            if (!BodyResolver.CanEditSurface(body, pqsData, surfaceMaterial))
+                                return;
+
+                            var result = Texture2DArrayPacker.RepackSmallTiles(pqsData, surfaceMaterial);
+                            if (!result.Success)
+                            {
+                                Debug.LogWarning($"Could not repack {bodyName}. {result.ErrorMessage}", pqsData);
+                            }
+                        }),
                 });
         }
 

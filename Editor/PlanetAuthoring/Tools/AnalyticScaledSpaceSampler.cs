@@ -151,7 +151,7 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Tools
         /// <returns>The four baked textures wrapped in a <see cref="Result" />, owned by the caller.</returns>
         /// <exception cref="ArgumentNullException">Thrown when <paramref name="pqsData" /> is null.</exception>
         /// <exception cref="ArgumentException">Thrown when <paramref name="radius" /> or any <paramref name="settings" /> field is non-positive.</exception>
-        /// <exception cref="InvalidOperationException">Thrown when the PQSData is missing a required input (heightMapInfo, globalHeightMap, biome mask, surfaceMaterial, or any of the small-tile arrays).</exception>
+        /// <exception cref="InvalidOperationException">Thrown when a required terrain input, albedo array or normal array is missing, or the array depths differ.</exception>
         /// <exception cref="System.IO.FileNotFoundException">Thrown when the analytic-bake compute shader asset cannot be loaded.</exception>
         public static Result Sample(PQSData pqsData, float radius, Settings settings)
         {
@@ -180,8 +180,9 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Tools
                 ?? throw new InvalidOperationException("Surface material has no _SmallAlbedoArray.");
             var normalArray = surfaceMaterial.GetTexture("_SmallNormalArray") as Texture2DArray
                 ?? throw new InvalidOperationException("Surface material has no _SmallNormalArray.");
-            var metalArray = surfaceMaterial.GetTexture("_SmallMetalArray") as Texture2DArray
-                ?? throw new InvalidOperationException("Surface material has no _SmallMetalArray.");
+            var metalArray = surfaceMaterial.GetTexture("_SmallMetalArray") as Texture2DArray;
+            if (normalArray.depth != albedoArray.depth || (metalArray != null && metalArray.depth != albedoArray.depth))
+                throw new InvalidOperationException("Small tile arrays have different slice counts. Repack the surface layers before baking.");
 
             // Per-biome large + mid raw heightmaps contribute to the composed altitude that
             // drives macro normal and AO. Pulled directly from PQSData (NOT from the surface
@@ -216,7 +217,11 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Tools
             var metalSubmeans  = new Vector4[submeanEntryCount];
             ComputeSliceSubmeans(albedoArray, sliceCount, albedoSubmeans);
             ComputeSliceSubmeans(normalArray, sliceCount, normalSubmeans);
-            ComputeSliceSubmeans(metalArray,  sliceCount, metalSubmeans);
+            // A surface can omit metallic maps altogether. The buffer then stays at zero.
+            if (metalArray != null)
+            {
+                ComputeSliceSubmeans(metalArray, sliceCount, metalSubmeans);
+            }
 
             var albedoBuffer = new ComputeBuffer(submeanEntryCount, sizeof(float) * 4);
             var normalBuffer = new ComputeBuffer(submeanEntryCount, sizeof(float) * 4);
@@ -233,6 +238,14 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Tools
             try
             {
                 int kernel = compute.FindKernel("CSMain");
+
+                bool subzones = surfaceMaterial.IsKeywordEnabled("SUB_ZONES_ENABLED");
+                compute.SetKeyword(new LocalKeyword(compute, "SUB_ZONES_ENABLED"), subzones);
+                if (subzones)
+                {
+                    Texture mask = surfaceMaterial.GetTexture("_SubzoneMaskTex");
+                    compute.SetTexture(kernel, "_SubzoneMaskTex", mask != null ? mask : Texture2D.whiteTexture);
+                }
 
                 compute.SetTexture(kernel, "_OutAlbedo", rtAlbedo);
                 compute.SetTexture(kernel, "_OutNormal", rtNormal);
@@ -598,7 +611,28 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Tools
         /// <c>Vector4[16]</c> via <c>SetVectorArray</c>, which works because each HLSL element already occupies a full
         /// vec4 slot.
         /// </remarks>
-        internal static void BindPerLayerArrays(ComputeShader compute, Material mat)
+        internal static void BindPerLayerArrays(ComputeShader compute, Material mat) =>
+            ReadLayerArrays(mat, compute.SetVectorArray);
+
+        internal static void AppendMaterialInputs(ref Hash128 hash, Material material)
+        {
+            Vector4 large = material.GetVector("_LargeHeightMapUVScales");
+            Vector4 medium = material.GetVector("_MediumHeightMapUVScales");
+            hash.Append(ref large);
+            hash.Append(ref medium);
+            hash.Append(material.IsKeywordEnabled("REDUX_GRADIENCE") ? 1 : 0);
+            bool subzones = material.IsKeywordEnabled("SUB_ZONES_ENABLED");
+            hash.Append(subzones ? 1 : 0);
+            if (subzones)
+            {
+                BodySurfaceBakerOperation.AppendTextureHash(ref hash, material.GetTexture("_SubzoneMaskTex") as Texture2D);
+            }
+            Hash128 layers = hash;
+            ReadLayerArrays(material, (_, values) => layers.Append(values));
+            hash = layers;
+        }
+
+        private static void ReadLayerArrays(Material mat, Action<string, Vector4[]> emit)
         {
             var biomeIdxPack         = new Vector4[4];
             var enablePack           = new Vector4[4];
@@ -617,6 +651,10 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Tools
             var slopeParams   = new Vector4[16];
             var tint          = new Vector4[16];
             var emissionColor = new Vector4[16];
+            bool subzones = mat.IsKeywordEnabled("SUB_ZONES_ENABLED");
+            var zoneWeights = subzones ? new Vector4[16] : null;
+            var zoneGrades = subzones ? new Vector4[64] : null;
+            bool linear = QualitySettings.activeColorSpace == ColorSpace.Linear;
 
             for (int b = 0; b < 4; b++)
             {
@@ -640,28 +678,48 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Tools
                     int idx = b * 4 + l;
                     heightParams[idx]  = mat.GetVector($"_SmallBiome{c}HeightParams{l + 1}");
                     slopeParams[idx]   = mat.GetVector($"_SmallBiome{c}SlopeParams{l + 1}");
-                    tint[idx]          = mat.GetColor($"_SmallTint{c}{l + 1}");
+                    Color layerTint = mat.GetColor($"_SmallTint{c}{l + 1}");
+                    tint[idx] = linear ? layerTint.linear : layerTint;
                     emissionColor[idx] = mat.GetColor($"_SmallEmissionColor{c}{l + 1}");
+                    if (!subzones)
+                        continue;
+
+                    // As in PqsRender, each subzone contributes its weighted tint and brightness.
+                    zoneWeights[idx] = mat.GetVector($"_SmallSubzoneWeight{c}{l + 1}");
+                    Vector4 brightness = mat.GetVector($"_SmallSubzoneBrightness{c}{l + 1}");
+                    for (int zone = 0; zone < 4; zone++)
+                    {
+                        string channel = PlanetAuthoringNaming.BiomeChannels[zone];
+                        Color color = mat.GetColor($"_SmallSubzoneTint{c}{l + 1}_{channel}");
+                        Vector4 grade = linear ? color.linear : color;
+                        grade.w = brightness[zone];
+                        zoneGrades[idx * 4 + zone] = grade * zoneWeights[idx][zone];
+                    }
                 }
             }
 
-            compute.SetVectorArray("_SmallBiomeIdxPack",         biomeIdxPack);
-            compute.SetVectorArray("_SmallEnablePack",           enablePack);
-            compute.SetVectorArray("_SmallHeightWeightPack",     heightWeightPack);
-            compute.SetVectorArray("_SmallHeightEnablePack",     heightEnablePack);
-            compute.SetVectorArray("_SmallSlopeEnablePack",      slopeEnablePack);
-            compute.SetVectorArray("_SmallBrightnessPack",       brightnessPack);
-            compute.SetVectorArray("_SmallContrastPack",         contrastPack);
-            compute.SetVectorArray("_SmallSaturationPack",       saturationPack);
-            compute.SetVectorArray("_SmallGlossStrengthPack",    glossStrengthPack);
-            compute.SetVectorArray("_SmallMetallicStrengthPack", metallicStrengthPack);
-            compute.SetVectorArray("_SmallAOStrengthPack",       aoStrengthPack);
-            compute.SetVectorArray("_SmallEmissionStrengthPack", emissionStrengthPack);
+            emit("_SmallBiomeIdxPack",         biomeIdxPack);
+            emit("_SmallEnablePack",           enablePack);
+            emit("_SmallHeightWeightPack",     heightWeightPack);
+            emit("_SmallHeightEnablePack",     heightEnablePack);
+            emit("_SmallSlopeEnablePack",      slopeEnablePack);
+            emit("_SmallBrightnessPack",       brightnessPack);
+            emit("_SmallContrastPack",         contrastPack);
+            emit("_SmallSaturationPack",       saturationPack);
+            emit("_SmallGlossStrengthPack",    glossStrengthPack);
+            emit("_SmallMetallicStrengthPack", metallicStrengthPack);
+            emit("_SmallAOStrengthPack",       aoStrengthPack);
+            emit("_SmallEmissionStrengthPack", emissionStrengthPack);
 
-            compute.SetVectorArray("_SmallHeightParams",  heightParams);
-            compute.SetVectorArray("_SmallSlopeParams",   slopeParams);
-            compute.SetVectorArray("_SmallTint",          tint);
-            compute.SetVectorArray("_SmallEmissionColor", emissionColor);
+            emit("_SmallHeightParams",  heightParams);
+            emit("_SmallSlopeParams",   slopeParams);
+            emit("_SmallTint",          tint);
+            emit("_SmallEmissionColor", emissionColor);
+            if (subzones)
+            {
+                emit("_SmallSubzoneWeight", zoneWeights);
+                emit("_SmallSubzoneGrade", zoneGrades);
+            }
         }
     }
 }

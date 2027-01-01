@@ -18,9 +18,9 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Inspectors
     /// editor below the grid.
     /// <para>
     /// The trapezoidal window vector <c>hp</c> decodes as
-    /// <c>(center, upRange, downRange, fadeOut)</c>, so the displayed altitude shoulders are
-    /// computed as <c>leftShoulder = x - z</c> and <c>rightShoulder = x + y</c>. The slope
-    /// vector <c>sp</c> follows the same convention.
+    /// <c>(center, upRange, downRange, fadeOut)</c>. The displayed interval runs from
+    /// <c>x - z</c> through <c>x + y + w</c>, including both fades. The slope vector
+    /// <c>sp</c> follows the same convention.
     /// </para>
     /// <para>
     /// Layout lives in <c>Assets/Windows/PropertyFields/SmallLayerMatrix.uxml</c> with styling
@@ -202,16 +202,22 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Inspectors
                 preview.style.backgroundImage = bg != null ? new StyleBackground(bg) : new StyleBackground();
             }
 
-            cell.EnableInClassList("small-layer-matrix-cell--empty", !hasAlbedo);
-
-            if (!hasAlbedo)
+            var authoring = _authoringSO?.targetObject as PQSDataAuthoring;
+            string recoveryError = Texture2DArrayPacker.SmallTileRecoveryError(authoring, _material, slot);
+            bool empty = !hasAlbedo && recoveryError == null;
+            cell.EnableInClassList("small-layer-matrix-cell--empty", empty);
+            summary.EnableInClassList("small-layer-matrix-cell-empty-label", empty);
+            summary.tooltip = recoveryError ?? string.Empty;
+            if (recoveryError != null)
             {
-                summary.text = "(empty - cell disabled)";
-                summary.AddToClassList("small-layer-matrix-cell-empty-label");
+                summary.text = "Packed\nRestore sources";
                 return;
             }
-
-            summary.RemoveFromClassList("small-layer-matrix-cell-empty-label");
+            if (empty)
+            {
+                summary.text = "(empty - cell disabled)";
+                return;
+            }
 
             if (_material == null)
             {
@@ -223,21 +229,17 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Inspectors
             var i = layer + 1;
             var hp = _material.GetVector($"_SmallBiome{c}HeightParams{i}");
             var sp = _material.GetVector($"_SmallBiome{c}SlopeParams{i}");
-            var weight = _material.GetVector($"_SmallHeightWeight{c}")[layer];
-            // Trapezoid params are (center, upRange, downRange, fadeOut). The plateau
-            // (full strength) lives at [center, center + upRange]. We show only the
-            // plateau range here because the matrix cell is narrow; fade-in / fade-out
-            // widths are visible in the popup editor.
-            var altStart   = hp.x;
-            var altEnd     = hp.x + Mathf.Max(0f, hp.y);
-            var slopeStart = sp.x;
-            var slopeEnd   = sp.x + Mathf.Max(0f, sp.y);
-            // Dropped "alt" / "slope" prefixes - the m / ° units disambiguate, and the cell
-            // is too narrow to fit the prefix without mid-word wrapping.
-            summary.text =
-                $"{altStart:0}-{altEnd:0}m\n" +
-                $"{slopeStart:0}-{slopeEnd:0}°\n" +
-                $"wt {weight:0.##}";
+            float weight = _material.GetVector($"_SmallHeightWeight{c}")[layer];
+            string height = _material.GetVector($"_SmallBiomeHeightEnable{c}")[layer] > 0f
+                ? $"{hp.x - hp.z:0}-{hp.x + hp.y + hp.w:0}m" : "Any height";
+            string slope = _material.GetVector($"_SmallBiomeSlopeEnable{c}")[layer] > 0f
+                ? $"{sp.x - sp.z:0}-{sp.x + sp.y + sp.w:0}°" : "Any slope";
+            string mix = _material.IsKeywordEnabled("SUB_ZONES_ENABLED") ? "Subzones" : $"wt {weight:0.##}";
+            if (SmallLayerMaterialCompiler.IsMuted(_material, c, layer))
+            {
+                mix = "Muted";
+            }
+            summary.text = $"{height}\n{slope}\n{mix}";
         }
 
         /// <summary>

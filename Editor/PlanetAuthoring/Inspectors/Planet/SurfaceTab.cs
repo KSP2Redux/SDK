@@ -14,7 +14,7 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Inspectors.Planet
         /// <param name="content">The tab content area.</param>
         public static void Build(PlanetInspectorView view, VisualElement content)
         {
-            HelpBox problem = SurfaceAuthoringBuilder.TryResolve(view.Context.Pqs, out SurfaceAuthoringBuilder.Inputs inputs);
+            HelpBox problem = SurfaceAuthoringBuilder.TryResolve(view.Context.Body, view.Context.Pqs, out SurfaceAuthoringBuilder.Inputs inputs);
             if (problem != null)
             {
                 content.Add(problem);

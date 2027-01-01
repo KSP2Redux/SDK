@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using KSP;
 using KSP.Rendering.Planets;
+using Ksp2UnityTools.Editor.IO;
 using Ksp2UnityTools.Editor.PlanetAuthoring.Authoring;
 using UnityEditor;
 using UnityEngine;
@@ -110,12 +111,13 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Tools
 
             try
             {
+                ctx.HeightInputs = ResolveHeightInputs(ctx.PqsData, (float)body.Data.TerrainHeightMultiplier);
                 if (settings.BakeGradience)
                 {
                     // Produces the signed-split slope textures the runtime samples for slope-window
                     // gating. An independent leaf: nothing downstream reads what it writes.
                     ProgressBar("Baking per-biome gradience...", 0.02f);
-                    var gradienceBake = GradienceBaker.Bake(ctx.PqsData, ctx.Radius);
+                    var gradienceBake = GradienceBaker.Bake(ctx.HeightInputs, ctx.Radius);
                     if (!gradienceBake.Skipped)
                     {
                         ProgressBar("Writing per-biome gradience...", 0.04f);
@@ -158,7 +160,7 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Tools
                 // Only a full bake brings every output in line with the inputs the drift check hashes.
                 if (settings.BakeGradience && settings.BakeTextures && settings.BakeMesh)
                 {
-                    StampBakeFingerprint(ctx.PqsData, ctx.Radius);
+                    StampBakeFingerprint(ctx.PqsData, body);
                 }
 
                 Debug.Log($"[BodySurfaceBaker] Wrote the selected outputs to '{ctx.ScaledFolder}/'.");
@@ -172,6 +174,8 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Tools
             finally
             {
                 EditorUtility.ClearProgressBar();
+                if (ctx.HeightInputs != null && ctx.HeightInputs != ctx.PqsData)
+                    UnityEngine.Object.DestroyImmediate(ctx.HeightInputs);
             }
         }
 
@@ -180,7 +184,7 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Tools
         {
             // The _MidNormal*/_LargeNormal* slots are authored. Leave them alone.
             ProgressBar("Baking textures (analytic)...", 0.15f);
-            var textures = AnalyticScaledSpaceSampler.Sample(ctx.PqsData, ctx.Radius, ResolveSamplerSettings(ctx));
+            var textures = AnalyticScaledSpaceSampler.Sample(ctx.HeightInputs, ctx.Radius, ResolveSamplerSettings(ctx));
             try
             {
                 ProgressBar("Compositing ocean / polar blend...", 0.45f);
@@ -237,13 +241,14 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Tools
             public string BodyName;
             public float Radius;
             public PQSData PqsData;
+            public PQSData HeightInputs;
             public string BodyFolder;
             public string ScaledFolder;
             public Texture2D GlobalHeightMap;
-            public float HeightScale;
+            public float HeightScale => HeightInputs.heightMapInfo.heightMapScale;
             public bool HasOcean;
             public float OceanAltitude;
-            public float OceanNormalized;
+            public float OceanNormalized => HasOcean && HeightScale > 0 ? OceanAltitude / HeightScale : -1f;
             public Color OceanColor;
             public int MeshResolutionIndex;
         }
@@ -267,6 +272,16 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Tools
             if (bodyFolder == null) { error = "Could not determine the body's asset folder. Save the body's prefab and PQSData before baking."; return false; }
 
             error = CheckPqsDataOwnership(bodyName, bodyFolder, AssetDatabase.GetAssetPath(pqsData));
+            // A copied PQSData can still point back to the original body's materials. The
+            // scaled bake can move that material as well as overwrite its texture bindings.
+            if (error == null && (settings.BakeTextures || settings.BakeGradience))
+            {
+                error = CheckMaterialOwnership(bodyFolder, pqsData.materialSettings?.surfaceMaterial);
+            }
+            if (error == null && (settings.BakeTextures || settings.BakeMesh))
+            {
+                error = CheckMaterialOwnership(bodyFolder, pqsData.materialSettings?.scaledSpaceMaterial);
+            }
             if (error != null)
                 return false;
 
@@ -277,17 +292,15 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Tools
             var hmInfoCheck = pqsData.heightMapInfo;
             if (hmInfoCheck == null) { error = "PQSData has no heightMapInfo. Open the PQS inspector and assign a global heightmap before baking."; return false; }
 
-            var heightScale = hmInfoCheck.heightMapScale;
+            if (!float.IsFinite((float)body.Data.TerrainHeightMultiplier) || !float.IsFinite((float)body.Data.oceanAltitude))
+            {
+                error = "Ocean altitude and terrain height multiplier must be finite.";
+                return false;
+            }
             // A body with an ocean always gets its sea in the scaled view: painted into the albedo and
             // flattening the mesh at sea level.
             var hasOcean = body.Data?.hasOcean ?? false;
             var oceanAltitude = (float)(body.Data?.oceanAltitude ?? 0);
-            // Heightmap is normalized [0,1] mapped to [0, heightScale] above heightmap zero
-            // (h * heightScale - matches PQSJobUtil.HeightSample), which PQS puts oceanAltitude
-            // below the body radius. Sea level is the radius, so normalized = oceanAltitude / heightScale.
-            var oceanNormalized = hasOcean && heightScale > 0 ? oceanAltitude / heightScale : -1f;
-
-            var hmInfo = hmInfoCheck;
             ctx = new BakeContext
             {
                 BodyName = bodyName,
@@ -295,11 +308,9 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Tools
                 PqsData = pqsData,
                 BodyFolder = bodyFolder,
                 ScaledFolder = scaledFolder,
-                GlobalHeightMap = hmInfo?.globalHeightMap,
-                HeightScale = heightScale,
+                GlobalHeightMap = hmInfoCheck.globalHeightMap,
                 HasOcean = hasOcean,
                 OceanAltitude = oceanAltitude,
-                OceanNormalized = oceanNormalized,
                 OceanColor = Ocean.OceanSetup.ResolveScaledOceanColor(body),
                 MeshResolutionIndex = settings.MeshResolutionIndex,
             };
@@ -540,20 +551,29 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Tools
         /// Subzone3 and Subzone4 regions are intentionally excluded from the fingerprint because the bake currently does not produce subzone gradience output.
         /// </remarks>
         /// <param name="pqsData">The PQSData whose heightmap stack and per-biome scales seed the bake.</param>
-        /// <param name="radius">Body radius in meters, used by the gradience bake to convert gradients to true slope tangents.</param>
+        /// <param name="body">The body supplying the radius, terrain multiplier and ocean settings.</param>
         /// <returns>A stable hex hash over the bake inputs.</returns>
-        internal static string ComputeSurfaceBakeFingerprint(PQSData pqsData, float radius)
+        internal static string ComputeSurfaceBakeFingerprint(PQSData pqsData, CoreCelestialBodyData body)
         {
             var hash = new Hash128();
             if (pqsData == null)
                 return hash.ToString();
 
-            hash.Append(radius);
+            hash.Append((float)body.Data.radius);
+            hash.Append((float)body.Data.TerrainHeightMultiplier);
+            hash.Append((float)body.Data.oceanAltitude);
+            hash.Append(body.Data.hasOcean ? 1 : 0);
+            if (body.Data.hasOcean)
+            {
+                Color oceanColor = Ocean.OceanSetup.ResolveScaledOceanColor(body);
+                hash.Append(ref oceanColor);
+            }
 
             var hmi = pqsData.heightMapInfo;
             if (hmi != null)
             {
                 AppendTextureHash(ref hash, hmi.globalHeightMap);
+                AppendTextureHash(ref hash, hmi.mask);
                 hash.Append(hmi.heightMapScale);
 
                 AppendRegion(ref hash, hmi.largeR);
@@ -570,6 +590,18 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Tools
             // leaves the body reading as current.
             var authoring = AuthoringSidecars.Find(pqsData);
             hash.Append(authoring != null ? authoring.ScaledBakeArcPerPixelMeters : 0f);
+            if (authoring != null)
+            {
+                hash.Append(authoring.LastSmallTilesPackFingerprint ?? string.Empty);
+            }
+
+            // Only hash inputs to the scaled bake. Hashing the material as an asset would
+            // include the textures the bake writes back to it and invalidate its own result.
+            Material material = pqsData.materialSettings?.surfaceMaterial;
+            if (material != null)
+            {
+                AnalyticScaledSpaceSampler.AppendMaterialInputs(ref hash, material);
+            }
 
             return hash.ToString();
         }
@@ -612,13 +644,14 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Tools
             if (importer != null) hash.Append(importer.assetTimeStamp.ToString());
         }
 
-        private static void StampBakeFingerprint(PQSData pqsData, float radius)
+        private static void StampBakeFingerprint(PQSData pqsData, CoreCelestialBodyData body)
         {
             var authoring = AuthoringSidecars.Find(pqsData);
             if (authoring == null)
                 return;
-            authoring.LastSurfaceBakeFingerprint = ComputeSurfaceBakeFingerprint(pqsData, radius);
+            authoring.LastSurfaceBakeFingerprint = ComputeSurfaceBakeFingerprint(pqsData, body);
             EditorUtility.SetDirty(authoring);
+            AssetDatabase.SaveAssetIfDirty(authoring);
         }
 
         private static void ProgressBar(string step, float progress) => EditorUtility.DisplayProgressBar("Body Surface Bake", step, progress);
@@ -639,21 +672,76 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Tools
         /// <returns>Why the bake cannot run, or null when the PQS data is the body's own.</returns>
         public static string CheckPqsDataOwnership(string bodyName, string bodyFolder, string pqsDataPath)
         {
-            string pqsFolder = Path.GetDirectoryName(pqsDataPath ?? string.Empty)?.Replace('\\', '/');
-            if (string.IsNullOrEmpty(pqsFolder) || pqsFolder == bodyFolder || pqsFolder.StartsWith(bodyFolder + "/"))
+            if (string.IsNullOrEmpty(bodyFolder) || string.IsNullOrEmpty(pqsDataPath))
+                return null;
+
+            string pqsFolder = Path.GetDirectoryName(pqsDataPath)?.Replace('\\', '/');
+            if (string.IsNullOrEmpty(pqsFolder) || pqsFolder == bodyFolder || pqsFolder.StartsWith(bodyFolder + "/", StringComparison.Ordinal))
                 return null;
 
             return $"{bodyName}'s PQS uses {Path.GetFileName(pqsDataPath)} from {pqsFolder}, outside {bodyName}'s folder. "
-                + $"The bake writes into that PQS data's materials, which would overwrite another body's. Give {bodyName} its own PQS data first.";
+                + $"Editing it could overwrite another body's terrain. Give {bodyName} its own PQS data first.";
+        }
+
+        internal static string CheckPqsDataOwnership(CoreCelestialBodyData body, PQSData data)
+        {
+            if (data == null)
+                return null;
+
+            if (body != null)
+            {
+                string name = body.Data?.bodyName ?? body.name;
+                string path = AssetDatabase.GetAssetPath(data);
+                string folder = ResolveBodyFolder(body, data);
+                string error = CheckPqsDataOwnership(name, folder, path);
+                // The stock inspector can edit its own terrain in the shared Data folder.
+                // The bake still requires a dedicated output folder for its generated assets.
+                if (error != null && folder == PlanetAuthoringNaming.STOCK_BODIES_ROOT + "/Prefabs")
+                {
+                    string key = name.ToLowerInvariant();
+                    string relative = $"Data/{key}_pqs.asset";
+                    if (path == $"{PlanetAuthoringNaming.STOCK_BODIES_ROOT}/{relative}" ||
+                        path == $"{PlanetAuthoringNaming.STOCK_BODIES_ROOT}/{key}/{relative}")
+                        error = null;
+                }
+                if (error != null)
+                    return error;
+            }
+
+            return CheckMaterialOwnership(data, data.materialSettings?.surfaceMaterial);
+        }
+
+        // The packer and shared-material postprocessor can run without a selected body.
+        internal static string CheckMaterialOwnership(PQSData data, Material material)
+        {
+            if (data == null || material == null || !EditorUtility.IsPersistent(material))
+                return null;
+
+            string folder = Path.GetDirectoryName(AssetDatabase.GetAssetPath(data))?.Replace('\\', '/');
+            if (folder != null && folder.EndsWith("/Data", StringComparison.OrdinalIgnoreCase))
+            {
+                folder = Path.GetDirectoryName(folder)?.Replace('\\', '/');
+            }
+            return CheckMaterialOwnership(folder, material);
+        }
+
+        private static string CheckMaterialOwnership(string folder, Material material)
+        {
+            if (string.IsNullOrEmpty(folder) || material == null)
+                return null;
+
+            string path = AssetDatabase.GetAssetPath(material);
+            if (string.IsNullOrEmpty(path) || path.StartsWith(folder + "/", StringComparison.Ordinal))
+                return null;
+
+            return $"Material '{path}' is outside '{folder}'. Assign a local copy before editing or baking this body's surface.";
         }
 
         // The body's own prefab decides its folder, whether the body is the prefab asset or an instance in the open
         // scene. The PQS data's folder is only a fallback for a body that is neither.
-        private static string ResolveBodyFolder(CoreCelestialBodyData body, PQSData pqsData)
+        internal static string ResolveBodyFolder(CoreCelestialBodyData body, PQSData pqsData)
         {
-            var bodyAssetPath = PrefabUtility.IsPartOfPrefabAsset(body)
-                ? AssetDatabase.GetAssetPath(body)
-                : PrefabUtility.GetPrefabAssetPathOfNearestInstanceRoot(body.gameObject);
+            string bodyAssetPath = PathUtils.GetPrefabOrAssetPath(body, body.gameObject);
             if (!string.IsNullOrEmpty(bodyAssetPath))
             {
                 var folder = Path.GetDirectoryName(bodyAssetPath)?.Replace('\\', '/');
@@ -662,6 +750,18 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Tools
             }
             var pqsAssetPath = AssetDatabase.GetAssetPath(pqsData);
             return string.IsNullOrEmpty(pqsAssetPath) ? null : Path.GetDirectoryName(pqsAssetPath)?.Replace('\\', '/');
+        }
+
+        // A bake reads the same heights as the local sphere. Its sidecar and output materials
+        // still belong to the original asset. The caller releases only a distinct copy.
+        internal static PQSData ResolveHeightInputs(PQSData authored, float multiplier)
+        {
+            if (multiplier == 1f)
+                return authored;
+
+            PQSData copy = UnityEngine.Object.Instantiate(authored);
+            copy.heightMapInfo.ScaleHeights(multiplier);
+            return copy;
         }
 
         private static Mesh BakeLodMesh(BakeContext ctx)

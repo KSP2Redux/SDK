@@ -23,6 +23,9 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Validation.Validators.Surface
         private const double Threshold = 0.0001;
 
         /// <inheritdoc />
+        public BodyClassFlags AppliesTo => BodyClassFlags.SolidSurface;
+
+        /// <inheritdoc />
         public IEnumerable<ValidationIssue> Validate(CoreCelestialBodyData body)
         {
             if (body == null)
@@ -36,32 +39,46 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Validation.Validators.Surface
 
             float pqsScale = pqsData.heightMapInfo.heightMapScale;
             double bodyScale = body.Core.data.TerrainHeightScale;
-            if (Math.Abs((double)pqsScale - bodyScale) <= Threshold)
+            if (Math.Abs(pqsScale - (float)bodyScale) <= Threshold)
                 yield break;
 
             string message = $"Terrain Height Scale on CelestialBodyData ({bodyScale:0.####}) does not match heightMapScale on PQSData ({pqsScale:0.####}). The renderer reads heightMapScale. CelestialBodyData.TerrainHeightScale is a data copy only.";
 
-            var fixes = new[]
+            var fixes = new List<ValidationFix>
             {
-                new ValidationFix("Copy PQSData â†’ body", () => SyncBodyToPqsData(body, pqsData)),
-                new ValidationFix("Copy body â†’ PQSData", () => SyncPqsDataToBody(body, pqsData)),
+                new("Copy PQSData to body", () => SyncBodyToPqsData(body, pqsData)),
             };
+            string ownership = BodySurfaceBakerOperation.CheckPqsDataOwnership(body, pqsData);
+            if (ownership == null)
+            {
+                fixes.Add(new ValidationFix("Copy body to PQSData", () => SyncPqsDataToBody(body, pqsData)));
+            }
+            else
+            {
+                message += $" {ownership}";
+            }
 
             yield return new ValidationIssue(Code, ValidationSeverity.Warning, message, fixes);
         }
 
         private static void SyncBodyToPqsData(CoreCelestialBodyData body, PQSData pqsData)
         {
-            if (body == null || body.Core?.data == null || pqsData == null)
+            if (body == null || body.Core?.data == null || pqsData == null || pqsData.heightMapInfo == null ||
+                PlanetAuthoringSession.AuthoredData(BodyResolver.FindPqsIncludingAsset(body)) != pqsData)
                 return;
             Undo.RecordObject(body, "Sync TerrainHeightScale");
             body.Core.data.TerrainHeightScale = pqsData.heightMapInfo.heightMapScale;
+            if (PrefabUtility.IsPartOfPrefabInstance(body))
+            {
+                PrefabUtility.RecordPrefabInstancePropertyModifications(body);
+            }
             EditorUtility.SetDirty(body);
         }
 
         private static void SyncPqsDataToBody(CoreCelestialBodyData body, PQSData pqsData)
         {
-            if (body == null || body.Core?.data == null || pqsData == null)
+            if (body == null || body.Core?.data == null || pqsData == null || pqsData.heightMapInfo == null ||
+                BodyResolver.FindEditableData(body) != pqsData)
                 return;
             Undo.RecordObject(pqsData, "Sync heightMapScale");
             pqsData.heightMapInfo.heightMapScale = (float)body.Core.data.TerrainHeightScale;

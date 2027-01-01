@@ -1,5 +1,7 @@
 using System.Collections.Generic;
 using Ksp2UnityTools.Editor.PlanetAuthoring.Authoring;
+using Ksp2UnityTools.Editor.PlanetAuthoring.Tools;
+using KSP.Rendering.Planets;
 using UnityEditor;
 using UnityEngine;
 
@@ -23,6 +25,17 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Inspectors
         // Compile run on the next editor tick. Compile itself stays cheap and idempotent.
         private static readonly HashSet<(PQSDataAuthoring authoring, Material material)> _pending = new();
         private static bool _flushScheduled;
+
+        internal static bool IsMuted(Material material, string channel, int layer)
+        {
+            if (material.GetVector($"_SmallEnable{channel}")[layer] <= 0f)
+                return true;
+            if (!material.IsKeywordEnabled("SUB_ZONES_ENABLED"))
+                return material.GetVector($"_SmallHeightWeight{channel}")[layer] <= 0f;
+
+            Vector4 weights = material.GetVector($"_SmallSubzoneWeight{channel}{layer + 1}");
+            return weights.x <= 0f && weights.y <= 0f && weights.z <= 0f && weights.w <= 0f;
+        }
 
         /// <summary>
         /// Schedules a <see cref="Compile" /> for the (<paramref name="authoring" />, <paramref name="material" />) pair on the next editor tick. Multiple requests in the same frame coalesce into one Compile run.
@@ -60,6 +73,15 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Inspectors
         {
             if (authoring == null || material == null) return;
             if (authoring.smallLayerSlots == null || authoring.smallLayerSlots.Length != 16) return;
+            if (Texture2DArrayPacker.SmallTileRecoveryError(authoring, material) != null)
+                return;
+            if (EditorUtility.IsPersistent(material))
+            {
+                PQSData data = AuthoringSidecars.GetRuntimeAsset<PQSData>(authoring);
+                if (data != null && (data.materialSettings?.surfaceMaterial != material ||
+                    BodySurfaceBakerOperation.CheckMaterialOwnership(data, material) != null))
+                    return;
+            }
 
             // No Undo.RecordObject here - the material is derived from the slot state, and the
             // slot edit that triggered this Compile already records its own undo on the authoring
@@ -87,7 +109,7 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Inspectors
                     saturation[l] = slot.EffectiveSaturation;
                     normalStrength[l] = slot.EffectiveNormalStrength;
                     glossStrength[l] = slot.EffectiveGlossStrength;
-                    metallicStrength[l] = slot.EffectiveMetallicStrength;
+                    metallicStrength[l] = slot.EffectiveMetallicTexture != null ? slot.EffectiveMetallicStrength : 0f;
                     aoStrength[l] = slot.EffectiveAOStrength;
                     emissionStrength[l] = slot.EffectiveEmissionStrength;
 

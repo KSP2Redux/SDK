@@ -3,21 +3,15 @@ using KSP;
 using KSP.Rendering.Planets;
 using Ksp2UnityTools.Editor.PlanetAuthoring.Inspectors;
 using Ksp2UnityTools.Editor.PlanetAuthoring.Tools;
+using UnityEditor;
 using UnityEngine;
 using Ksp2UnityTools.Editor.Validation;
 
 namespace Ksp2UnityTools.Editor.PlanetAuthoring.Validation.Validators.Surface
 {
     /// <summary>
-    /// Warns when a small-layer cell's altitude window cannot overlap the planet's actual terrain range.
+    /// Reports assigned tiles muted by their controls or excluded by the terrain's height range.
     /// </summary>
-    /// <remarks>
-    /// Implements the analytic half of the "layers silently drop out" check from PARAMS.md section 4. For each
-    /// (biome C, layer i) cell that is not intentionally disabled, the trapezoid window
-    /// <c>[center - down - fade, center + up + fade]</c> is intersected against <c>[MinTerrainHeight, MaxTerrainHeight]</c>.
-    /// An empty intersection means the layer never wins on this body. Slope reachability is deferred until per-pixel
-    /// sampling lands in a later pass.
-    /// </remarks>
     public sealed class LayerReachabilityValidator : IPlanetValidator
     {
         /// <summary>
@@ -25,58 +19,112 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Validation.Validators.Surface
         /// </summary>
         public const string Code = "LAYER_UNREACHABLE";
 
+        internal const string MUTED = "LAYER_MUTED";
+
         /// <inheritdoc />
         public BodyClassFlags AppliesTo => BodyClassFlags.SolidSurface;
 
         /// <inheritdoc />
         public IEnumerable<ValidationIssue> Validate(CoreCelestialBodyData body)
         {
-            if (body?.Core?.data == null) yield break;
-            PQS pqs = BodyResolver.FindPqsIncludingAsset(body);
-            Material mat = PlanetAuthoringSession.AuthoredData(pqs)?.materialSettings?.surfaceMaterial;
-            if (mat == null) yield break;
+            if (body == null || body.Data == null)
+                yield break;
 
-            double minTerrain = body.Core.data.MinTerrainHeight;
-            double maxTerrain = body.Core.data.MaxTerrainHeight;
-            // Unset terrain range is reported separately by UnsetTerrainHeightRangeValidator. Skip here so we
-            // don't double-warn the artist with a degenerate "every layer is unreachable" cascade.
-            if (minTerrain == 0.0 && maxTerrain == 0.0) yield break;
-            if (maxTerrain <= minTerrain) yield break;
+            PQSData data = BodyResolver.FindEditableData(body);
+            Material material = data != null ? data.materialSettings?.surfaceMaterial : null;
+            if (material == null)
+                yield break;
 
-            for (int biome = 0; biome < 4; biome++)
+            // The shader gates on metres above the base sphere. Recorded bounds are relative to sea level.
+            double offset = body.Data.oceanAltitude;
+            foreach (ValidationIssue issue in ValidateLayers(material, body.Data.MinTerrainHeight + offset, body.Data.MaxTerrainHeight + offset,
+                         () => BodyResolver.CanEditSurface(body, data, material)))
             {
-                string c = PlanetAuthoringNaming.BiomeChannels[biome];
-                if (!mat.HasVector($"_SmallBiome{c}")) continue;
-                Vector4 sliceIndices = mat.GetVector($"_SmallBiome{c}");
-                Vector4 enables = mat.HasVector($"_SmallHeightWeight{c}") ? mat.GetVector($"_SmallHeightWeight{c}") : Vector4.zero;
+                yield return issue;
+            }
+        }
 
+        internal static IEnumerable<ValidationIssue> ValidateLayers(Material material, double minTerrain, double maxTerrain,
+            System.Func<bool> canEdit = null)
+        {
+            foreach (string channel in PlanetAuthoringNaming.BiomeChannels)
+            {
+                if (!material.HasVector($"_SmallBiome{channel}"))
+                    continue;
+
+                Vector4 slices = material.GetVector($"_SmallBiome{channel}");
+                Vector4 heightEnabled = material.GetVector($"_SmallBiomeHeightEnable{channel}");
+                Vector4 slopeEnabled = material.GetVector($"_SmallBiomeSlopeEnable{channel}");
                 for (int layer = 0; layer < 4; layer++)
                 {
-                    if (sliceIndices[layer] < 0f) continue;
-                    if (enables[layer] <= 0f) continue;
+                    if (slices[layer] < 0f)
+                        continue;
 
-                    string paramName = $"_SmallBiome{c}HeightParams{layer + 1}";
-                    if (!mat.HasVector(paramName)) continue;
-                    Vector4 height = mat.GetVector(paramName);
-                    float center = height.x;
-                    float up = Mathf.Max(0f, height.y);
-                    float down = Mathf.Max(0f, height.z);
-                    float fade = Mathf.Max(0f, height.w);
-                    float windowLow = center - down - fade;
-                    float windowHigh = center + up + fade;
-                    // A zero-width window means the layer is muted via the trapezoid (the disabled state).
-                    // TODO: a future LAYER_HEIGHT_ZERO validator could call out cells where the artist set
-                    // up/down/fade all to 0 unintentionally. For now treat as a no-op here.
-                    if (windowHigh <= windowLow) continue;
-                    if (windowHigh < minTerrain || windowLow > maxTerrain)
+                    if (SmallLayerMaterialCompiler.IsMuted(material, channel, layer))
                     {
-                        yield return new ValidationIssue(
-                            Code,
-                            ValidationSeverity.Warning,
-                            $"Biome {c} / Layer {layer + 1} height window [{windowLow:0.#}, {windowHigh:0.#}] m is outside the planet's terrain range [{minTerrain:0.#}, {maxTerrain:0.#}] m. The layer never wins on this body.");
+                        int index = layer;
+                        yield return new ValidationIssue(MUTED, ValidationSeverity.Warning,
+                            $"Biome {channel}, layer {layer + 1} has a tile but is disabled or has zero weight. Enable it if it should be visible.",
+                            new[] { new ValidationFix("Enable layer", () =>
+                            {
+                                if (canEdit == null || canEdit())
+                                {
+                                    EnableLayer(material, channel, index);
+                                }
+                            }) });
+                        continue;
+                    }
+
+                    // The local and scaled shaders suppress an empty slope window even at zero slope.
+                    if (slopeEnabled[layer] != 0f)
+                    {
+                        Vector4 slope = material.GetVector($"_SmallBiome{channel}SlopeParams{layer + 1}");
+                        if (slope.x == 0f && slope.y == 0f)
+                        {
+                            yield return new ValidationIssue(Code, ValidationSeverity.Warning,
+                                $"Biome {channel}, layer {layer + 1} has an empty slope window. Set a slope range or disable the slope filter.");
+                            continue;
+                        }
+                    }
+
+                    // A partial enable fades the layer but still contributes outside the window.
+                    if (heightEnabled[layer] < 1f || maxTerrain <= minTerrain)
+                        continue;
+
+                    // The third component is the lower ramp. The fourth only extends the upper edge.
+                    Vector4 height = material.GetVector($"_SmallBiome{channel}HeightParams{layer + 1}");
+                    float low = height.x - Mathf.Max(0f, height.z);
+                    float high = height.x + Mathf.Max(0f, height.y) + Mathf.Max(0f, height.w);
+                    if (high < minTerrain || low > maxTerrain)
+                    {
+                        yield return new ValidationIssue(Code, ValidationSeverity.Warning,
+                            $"Biome {channel}, layer {layer + 1} has a height window of [{low:0.#}, {high:0.#}] m outside the recorded terrain range " +
+                            $"[{minTerrain:0.#}, {maxTerrain:0.#}] m above the base sphere. Check the saved bounds and any runtime patches before changing the layer.");
                     }
                 }
             }
+        }
+
+        private static void EnableLayer(Material material, string channel, int layer)
+        {
+            if (material == null || !SmallLayerMaterialCompiler.IsMuted(material, channel, layer))
+                return;
+
+            Undo.RecordObject(material, "Enable small biome layer");
+            Vector4 enabled = material.GetVector($"_SmallEnable{channel}");
+            Vector4 weights = material.GetVector($"_SmallHeightWeight{channel}");
+            enabled[layer] = 1f;
+            if (weights[layer] <= 0f)
+            {
+                weights[layer] = 1f;
+            }
+            material.SetVector($"_SmallEnable{channel}", enabled);
+            material.SetVector($"_SmallHeightWeight{channel}", weights);
+            if (SmallLayerMaterialCompiler.IsMuted(material, channel, layer))
+            {
+                material.SetVector($"_SmallSubzoneWeight{channel}{layer + 1}", Vector4.one);
+            }
+            EditorUtility.SetDirty(material);
         }
     }
 }

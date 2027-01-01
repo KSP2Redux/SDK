@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using Ksp2UnityTools.Editor.PlanetAuthoring.Inspectors;
 using KSP.Rendering.Planets;
 using UnityEditor;
+using UnityEngine;
 
 namespace Ksp2UnityTools.Editor.PlanetAuthoring.Authoring
 {
@@ -9,7 +10,7 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Authoring
     /// Recompiles every body whose <see cref="PQSDataAuthoring" /> references a <see cref="SmallLayerMaterial" /> asset when that asset is saved.
     /// </summary>
     /// <remarks>
-    /// Catches edits that happen outside any one body's inspector, where the SO is opened on its own, edited, and saved. Walks <see cref="AuthoringSidecars.AllPQSDataAuthorings" /> to find every PQSData sidecar that references the changed SO, then runs <see cref="SmallLayerMaterialCompiler.Compile" /> and <see cref="Texture2DArrayPacker.RepackSmallTiles" /> against each one's surface material.
+    /// A successful repack also compiles the shared material's numeric values.
     /// </remarks>
     internal class SmallLayerMaterialPostProcessor : AssetPostprocessor
     {
@@ -40,8 +41,11 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Authoring
                 var material = pqsData?.materialSettings?.surfaceMaterial;
                 if (pqsData == null || material == null) continue;
 
-                SmallLayerMaterialCompiler.Compile(authoring, material);
-                Texture2DArrayPacker.RepackSmallTiles(pqsData, material);
+                Texture2DArrayPacker.PackResult result = Texture2DArrayPacker.RepackSmallTiles(pqsData, material);
+                if (!result.Success)
+                {
+                    Debug.LogWarning($"Could not repack {pqsData.name}. {result.ErrorMessage}", pqsData);
+                }
             }
         }
 

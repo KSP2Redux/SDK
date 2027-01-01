@@ -37,8 +37,7 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Validation.Validators.Surface
         public IEnumerable<ValidationIssue> Validate(CoreCelestialBodyData body)
         {
             if (body == null) yield break;
-            PQS pqs = BodyResolver.FindPqsIncludingAsset(body);
-            PQSData pqsData = PlanetAuthoringSession.AuthoredData(pqs);
+            PQSData pqsData = BodyResolver.FindEditableData(body);
             if (pqsData == null) yield break;
 
             PQSDataAuthoring authoring = AuthoringSidecars.Find(pqsData);
@@ -48,7 +47,7 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Validation.Validators.Surface
             float radius = (float)(body.Data?.radius ?? 0.0);
             if (radius <= 0f) yield break;
 
-            string current = BodySurfaceBakerOperation.ComputeSurfaceBakeFingerprint(pqsData, radius);
+            string current = BodySurfaceBakerOperation.ComputeSurfaceBakeFingerprint(pqsData, body);
             if (current == authoring.LastSurfaceBakeFingerprint) yield break;
 
             string bodyName = body.Data?.bodyName ?? body.gameObject.name;
@@ -58,7 +57,7 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Validation.Validators.Surface
                 ValidationSeverity.Warning,
                 string.IsNullOrEmpty(authoring.LastSurfaceBakeFingerprint)
                     ? $"Body '{bodyName}' has heightmap inputs but no recorded surface bake fingerprint. The gradience and per-biome normal textures bound on the surface material are likely stale."
-                    : $"Body '{bodyName}' surface bake inputs have changed since the last bake. The gradience and per-biome normal textures bound on the surface material are stale.",
+                    : $"Body '{bodyName}' has changed since its last surface bake. Rebuild the scaled textures and terrain maps to see the edits at a distance.",
                 new[]
                 {
                     new ValidationFix(

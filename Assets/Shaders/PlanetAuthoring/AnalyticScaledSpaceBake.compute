@@ -1,5 +1,6 @@
 #pragma kernel CSMain
 #pragma multi_compile_local _ REDUX_GRADIENCE
+#pragma multi_compile_local _ SUB_ZONES_ENABLED
 
 // ============================================================================
 // AnalyticScaledSpaceBake
@@ -128,6 +129,11 @@ float4 _SmallHeightParams[16];
 float4 _SmallSlopeParams[16];
 float4 _SmallTint[16];
 float4 _SmallEmissionColor[16];
+#if defined(SUB_ZONES_ENABLED)
+Texture2D<float4> _SubzoneMaskTex;
+float4 _SmallSubzoneWeight[16];
+float4 _SmallSubzoneGrade[64];
+#endif
 
 // Selects component .x/.y/.z/.w of a float4 by integer index. HLSL's `v[i]` syntax
 // for selecting a component by index doesn't work reliably when `i` is a dynamic loop
@@ -366,6 +372,9 @@ void CSMain(uint3 id : SV_DispatchThreadID)
             // each step because rays can travel into different biomes.
             float4 biomeNorm  = SampleBiomeNorm(subUv);
             float4 biomeRGBA  = biomeNorm;
+#if defined(SUB_ZONES_ENABLED)
+            float4 subzones = _SubzoneMaskTex.SampleLevel(sampler_LinearRepeat, subUv, 0);
+#endif
 
             // -----------------------------------------------------------------------------
             // Macro normal from the gradient of the composed height stack at sub-pixel spacing.
@@ -457,7 +466,11 @@ void CSMain(uint3 id : SV_DispatchThreadID)
                     if (sliceIdx < 0.0) continue;
 
                     float enable     = SMALL_SCALAR(_SmallEnablePack, b, l);
+#if defined(SUB_ZONES_ENABLED)
+                    float baseWeight = dot(_SmallSubzoneWeight[idx], subzones);
+#else
                     float baseWeight = SMALL_SCALAR(_SmallHeightWeightPack, b, l);
+#endif
                     float gate       = enable * baseWeight;
                     if (gate <= 0.0) continue;
 
@@ -486,8 +499,16 @@ void CSMain(uint3 id : SV_DispatchThreadID)
                     SAMPLE_SUBMEAN_GRID(_SliceMetalSubmeans,  sliceIdx, variationCellUv, metalSample);
 
                     // Per-layer color grade (matches DeferredBiome.cginc gradedNear formula).
+#if defined(SUB_ZONES_ENABLED)
+                    float4 tint = subzones.x * _SmallSubzoneGrade[idx * 4]
+                                + subzones.y * _SmallSubzoneGrade[idx * 4 + 1]
+                                + subzones.z * _SmallSubzoneGrade[idx * 4 + 2]
+                                + subzones.w * _SmallSubzoneGrade[idx * 4 + 3];
+                    float brightness = tint.w;
+#else
                     float4 tint       = _SmallTint[idx];
                     float  brightness = SMALL_SCALAR(_SmallBrightnessPack, b, l);
+#endif
                     float  contrast   = SMALL_SCALAR(_SmallContrastPack, b, l);
                     float  saturation = SMALL_SCALAR(_SmallSaturationPack, b, l);
 

@@ -1,4 +1,6 @@
 using Ksp2UnityTools.Editor.PlanetAuthoring.Authoring;
+using Ksp2UnityTools.Editor.PlanetAuthoring.Tools;
+using KSP;
 using KSP.Rendering.Planets;
 using UnityEditor;
 using UnityEditor.UIElements;
@@ -86,7 +88,10 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Inspectors
         /// <param name="pqs">The PQS.</param>
         /// <param name="inputs">Receives the inputs, or null when they cannot be resolved.</param>
         /// <returns>A help box saying what is missing, or null when <paramref name="inputs" /> was resolved.</returns>
-        public static HelpBox TryResolve(PQS pqs, out Inputs inputs)
+        public static HelpBox TryResolve(PQS pqs, out Inputs inputs) =>
+            TryResolve(BodyResolver.FindBodyIncludingAsset(pqs), pqs, out inputs);
+
+        internal static HelpBox TryResolve(CoreCelestialBodyData body, PQS pqs, out Inputs inputs)
         {
             inputs = null;
             if (pqs == null)
@@ -95,6 +100,10 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Inspectors
             PQSData data = PlanetAuthoringSession.AuthoredData(pqs);
             if (data == null)
                 return new HelpBox("Bind a PQSData asset to the PQS's Data field to begin authoring the surface.", HelpBoxMessageType.Info);
+
+            string error = BodySurfaceBakerOperation.CheckPqsDataOwnership(body, data);
+            if (error != null)
+                return new HelpBox(error, HelpBoxMessageType.Warning);
 
             Material material = data.materialSettings?.surfaceMaterial;
             if (material == null)

@@ -36,11 +36,12 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Validation.Validators.Surface
         /// <inheritdoc />
         public IEnumerable<ValidationIssue> Validate(CoreCelestialBodyData body)
         {
-            if (body?.Core?.data == null)
+            if (body == null || body.Core?.data == null)
                 return new List<ValidationIssue>();
 
-            PQS pqs = BodyResolver.FindPqsIncludingAsset(body);
-            return Check(PlanetAuthoringSession.AuthoredData(pqs)?.materialSettings?.surfaceMaterial);
+            PQSData data = BodyResolver.FindEditableData(body);
+            Material material = data != null ? data.materialSettings?.surfaceMaterial : null;
+            return Check(material, () => BodyResolver.CanEditSurface(body, data, material));
         }
 
         /// <summary>
@@ -48,19 +49,26 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Validation.Validators.Surface
         /// </summary>
         /// <param name="material">The surface material, or null.</param>
         /// <returns>The issues found.</returns>
-        public static IEnumerable<ValidationIssue> Check(Material material)
+        public static IEnumerable<ValidationIssue> Check(Material material) => Check(material, null);
+
+        private static IEnumerable<ValidationIssue> Check(Material material, System.Func<bool> canEdit)
         {
             if (material == null || material.shader == null)
                 yield break;
 
             if (material.shader.name != PlanetAuthoringShaders.Local)
             {
-                Material captured = material;
                 yield return new ValidationIssue(
                     WRONG_SHADER_CODE,
                     ValidationSeverity.Warning,
                     $"Surface material '{material.name}' uses shader '{material.shader.name}' instead of '{PlanetAuthoringShaders.Local}'. The body will not render correctly until the expected shader is assigned.",
-                    new[] { new ValidationFix("Assign Redux local shader", () => AssignExpectedShader(captured)) });
+                    new[] { new ValidationFix("Assign Redux local shader", () =>
+                    {
+                        if (canEdit == null || canEdit())
+                        {
+                            AssignExpectedShader(material);
+                        }
+                    }) });
             }
 
             if (ShaderUtil.ShaderHasError(material.shader))

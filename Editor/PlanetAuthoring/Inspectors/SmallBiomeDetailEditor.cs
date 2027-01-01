@@ -65,15 +65,9 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Inspectors
                     SmallLayerMaterialCompiler.RequestCompile(authoring, material);
             }
 
-            void OnTextureSlotChanged()
-            {
-                OnSlotChanged();
-                repackTiles?.Invoke();
-            }
-
             root.Add(SectionLabel($"Layer {i} of Biome {c}"));
             root.Add(BuildMaterialSlot(material, pqsDataAuthoringSO, authoring, pqsData, slot, c, i, repackTiles));
-            root.Add(BuildTileAssets(material, pqsDataAuthoringSO, authoring, slot, c, layer, OnTextureSlotChanged));
+            root.Add(BuildTileAssets(material, pqsDataAuthoringSO, authoring, slot, c, layer, repackTiles));
             root.Add(BuildMasterMix(material, c, layer));
             root.Add(BuildHeightWindow(material, pqsData, c, layer, i));
             root.Add(BuildSlopeWindow(material, c, layer, i));
@@ -116,12 +110,7 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Inspectors
             if (materialProp != null)
             {
                 materialField.BindProperty(materialProp);
-                TrackChangedOnly(materialField, materialProp, () =>
-                {
-                    if (authoring != null)
-                        SmallLayerMaterialCompiler.RequestCompile(authoring, material);
-                    repackTiles?.Invoke();
-                });
+                TrackChangedOnly(materialField, materialProp, repackTiles);
                 ResetSlotOnMaterialCleared(materialField, pqsDataAuthoringSO, slot);
             }
             section.Add(materialField);
@@ -219,7 +208,6 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Inspectors
             EditorUtility.SetDirty(authoring);
             pqsDataAuthoringSO?.Update();
 
-            SmallLayerMaterialCompiler.Compile(authoring, material);
             repackTiles?.Invoke();
         }
 

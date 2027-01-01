@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Linq;
 using Ksp2UnityTools.Editor.API;
+using Ksp2UnityTools.Editor.IO;
 using Ksp2UnityTools.Editor.Modding;
 using UnityEditor;
 using UnityEditor.AddressableAssets;
@@ -84,13 +85,21 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring
             return _celestialBodiesGroup;
         }
 
-        private static Mod FindCachedParentMod(Object asset)
+        internal static Mod FindCachedParentMod(Object asset)
         {
-            if (asset == null) return null;
-            var path = AssetDatabase.GetAssetPath(asset);
-            if (string.IsNullOrEmpty(path)) return null;
-            if (ModCache.TryGetValue(path, out var cached)) return cached;
-            var mod = KSP2UnityTools.FindParentMod(asset);
+            if (asset == null)
+                return null;
+
+            // A scene instance has no asset path. Its authoring prefab still belongs to the mod.
+            string path = asset is Component component
+                ? PathUtils.GetPrefabOrAssetPath(component, component.gameObject)
+                : AssetDatabase.GetAssetPath(asset);
+            if (string.IsNullOrEmpty(path))
+                return null;
+            if (ModCache.TryGetValue(path, out Mod cached))
+                return cached;
+
+            Mod mod = KSP2UnityTools.FindParentMod(AssetDatabase.LoadMainAssetAtPath(path));
             ModCache[path] = mod;
             return mod;
         }

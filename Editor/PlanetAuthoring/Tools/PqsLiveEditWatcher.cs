@@ -88,11 +88,12 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Tools
         private static void RefreshPreview()
         {
             PlanetAuthoringSession session = PlanetAuthoringSession.Active;
-            if (session?.Pqs == null)
+            if (session == null || !session.HasPreviewData)
                 return;
             try
             {
-                SyncPreviewCopy(session.Pqs.data, PlanetAuthoringSession.AuthoredData(session.Pqs));
+                SyncPreviewCopy(session.Pqs.data, PlanetAuthoringSession.AuthoredData(session.Pqs),
+                    session.Pqs.AppliedTerrainHeightMultiplier);
                 session.Pqs.UpdateSurfaceMaterial();
                 // Re-push per-tier height-scale uniforms so live edits update the sphere displacement.
                 session.Pqs.PQSRenderer?.RefreshHeightScalesForEditor();
@@ -108,15 +109,22 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Tools
 
         // The preview renders a copy of the PQSData and its surface material when the material was authored on a
         // stand-in shader. Edits land on the assets, so they are carried onto the copy before the renderer re-reads.
-        internal static void SyncPreviewCopy(PQSData preview, PQSData authored)
+        internal static void SyncPreviewCopy(PQSData preview, PQSData authored, float multiplier = 1f)
         {
-            if (authored == null || preview == null || preview == authored)
+            if (authored == null || preview == null || preview == authored || EditorUtility.IsPersistent(preview))
                 return;
 
             Material previewMaterial = preview.materialSettings.surfaceMaterial;
             EditorUtility.CopySerialized(authored, preview);
+            if (multiplier != 1f)
+            {
+                preview.heightMapInfo.ScaleHeights(multiplier);
+            }
             preview.materialSettings.surfaceMaterial = previewMaterial;
-            CopyShaderProperties(authored.materialSettings.surfaceMaterial, previewMaterial);
+            if (previewMaterial != authored.materialSettings.surfaceMaterial && !EditorUtility.IsPersistent(previewMaterial))
+            {
+                CopyShaderProperties(authored.materialSettings.surfaceMaterial, previewMaterial);
+            }
         }
 
         // Copies only what the authored material's shader declares. The renderer sets undeclared properties and
