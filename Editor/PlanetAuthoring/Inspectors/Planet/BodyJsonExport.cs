@@ -6,6 +6,7 @@ using KSP.IO;
 using Ksp2UnityTools.Editor.API;
 using Ksp2UnityTools.Editor.IO;
 using Ksp2UnityTools.Editor.Modding;
+using Ksp2UnityTools.Editor.PlanetAuthoring.Authoring;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using UnityEditor;
@@ -58,7 +59,7 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Inspectors.Planet
 
         // A mod may register its body JSON by hand under a different file name. Match the
         // serialized ID the game loads, then take feature labels from that same entry.
-        internal static AddressableAssetEntry FindDefinition(CoreCelestialBodyData body, Mod mod)
+        internal static AddressableAssetEntry FindDefinition(CoreCelestialBodyData body, Mod mod, bool forOrbit = false)
         {
             string path = GetPath(body);
             AddressableAssetEntry entry = path != null ? AssetFeatureLabels.EntryOf(path) : null;
@@ -66,9 +67,10 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Inspectors.Planet
                 return entry;
 
             string id = body.Core.data.bodyName;
-            if (entry != null && entry.parentGroup == mod.celestialBodiesGroup && DefinesBody(entry, id))
+            if (!forOrbit && entry != null && entry.parentGroup == mod.celestialBodiesGroup && DefinesBody(entry, id))
                 return entry;
 
+            AddressableAssetEntry match = null;
             foreach (AddressableAssetGroup group in mod.AllGroups)
             {
                 if (group == null)
@@ -76,21 +78,35 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Inspectors.Planet
 
                 foreach (AddressableAssetEntry candidate in group.entries)
                 {
-                    if (DefinesBody(candidate, id))
+                    if (!DefinesBody(candidate, id))
+                        continue;
+                    if (!forOrbit)
                         return candidate;
+
+                    // One generated patch cannot express different conditions for the same moon.
+                    if (match != null && CelestialBodyOrbitAuthoring.FeatureSelectors(match.labels, mod.id) !=
+                        CelestialBodyOrbitAuthoring.FeatureSelectors(candidate.labels, mod.id))
+                    {
+                        throw new InvalidOperationException(
+                            $"'{match.AssetPath}' and '{candidate.AssetPath}' define '{id}' with different feature conditions. " +
+                            "Use matching feature labels or write the galaxy patches by hand."
+                        );
+                    }
+                    match = candidate;
                 }
             }
-            return null;
+            return match;
         }
 
-        private static bool DefinesBody(AddressableAssetEntry entry, string id)
-        {
-            if (!entry.labels.Contains(CELESTIAL_BODIES_LABEL) || !File.Exists(entry.AssetPath))
-                return false;
+        private static bool DefinesBody(AddressableAssetEntry entry, string id) =>
+            entry.labels.Contains(CELESTIAL_BODIES_LABEL) && File.Exists(entry.AssetPath) && DefinesBody(entry.AssetPath, id);
 
+        private static bool DefinesBody(string path, string id)
+        {
             try
             {
-                return JObject.Parse(File.ReadAllText(entry.AssetPath))["data"] is JObject data && (string)data["bodyName"] == id;
+                return JObject.Parse(File.ReadAllText(path))["data"] is JObject data &&
+                    data["bodyName"] is JValue { Value: string name } && name == id;
             }
             catch (JsonException)
             {
@@ -172,6 +188,9 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Inspectors.Planet
             AddressableAssetEntry entry = FindDefinition(body, mod);
             if (entry != null && entry.AssetPath != path)
                 return $"'{body.Data.bodyName}' is already registered at '{entry.AssetPath}'. Update that file or give this body a unique name.";
+
+            if (File.Exists(path) && !DefinesBody(path, body.Data.bodyName))
+                return $"Cannot verify that '{path}' defines '{body.Data.bodyName}'. Check the existing JSON or move it before saving.";
 
             Directory.CreateDirectory(Path.GetDirectoryName(path) ?? "Assets");
             File.WriteAllText(path, Serialize(body));

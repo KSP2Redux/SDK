@@ -137,7 +137,7 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Inspectors.Planet
                     throw new InvalidOperationException($"Multiple orbits would write '{orbit.PathInMod}'. Give each body a unique name.");
 
                 Mod mod = FindMod(orbit);
-                if (mod != null && BodyJsonExport.FindDefinition(orbit.ScaledPrefab.GetComponent<CoreCelestialBodyData>(), mod) == null)
+                if (mod != null && BodyJsonExport.FindDefinition(orbit.ScaledPrefab.GetComponent<CoreCelestialBodyData>(), mod, forOrbit: true) == null)
                 {
                     throw new InvalidOperationException(
                         $"The orbit for '{orbit.BodyName}' has no matching body definition registered in '{mod.id}'. " +

@@ -191,7 +191,11 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Inspectors
         {
             if (authoring != null && !string.IsNullOrEmpty(authoring.LastSmallTilesPackFingerprint))
                 return null;
-            if (material == null || !material.HasTexture(SmallAlbedoArrayName) || material.GetTexture(SmallAlbedoArrayName) == null)
+            if (material == null)
+                return null;
+
+            bool packedMetal = material.HasTexture(SmallMetalArrayName) && material.GetTexture(SmallMetalArrayName) != null;
+            if (!packedMetal && (!material.HasTexture(SmallAlbedoArrayName) || material.GetTexture(SmallAlbedoArrayName) == null))
                 return null;
 
             SmallLayerSlot[] slots = authoring != null ? authoring.smallLayerSlots : null;
@@ -199,14 +203,16 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Inspectors
             for (int index = cell ?? 0; index <= last; index++)
             {
                 SmallLayerSlot slot = slots != null && index < slots.Length ? slots[index] : null;
-                if (slot?.EffectiveAlbedoTexture != null && slot.EffectiveNormalTexture != null)
+                if (slot?.EffectiveAlbedoTexture != null && slot.EffectiveNormalTexture != null &&
+                    (!packedMetal || slot.EffectiveMetallicTexture != null))
                     continue;
 
                 string channel = PlanetAuthoringNaming.BiomeChannels[index / 4];
                 string property = "_SmallBiome" + channel;
                 if (material.HasVector(property) && material.GetVector(property)[index % 4] >= 0f)
                 {
-                    return $"Biome {channel}, layer {index % 4 + 1} is already packed. Restore its albedo and normal " +
+                    string sources = packedMetal ? "albedo, normal and metallic maps" : "albedo and normal maps";
+                    return $"Biome {channel}, layer {index % 4 + 1} is already packed. Restore its {sources} " +
                         "or the original PQSDataAuthoring sidecar before repacking.";
                 }
             }

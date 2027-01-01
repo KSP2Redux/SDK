@@ -282,6 +282,14 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Tools
             {
                 error = CheckMaterialOwnership(bodyFolder, pqsData.materialSettings?.scaledSpaceMaterial);
             }
+            if (error == null && settings.BakeTextures)
+            {
+                PQSRenderer renderer = Ocean.OceanSetup.FindRenderer(body);
+                if (renderer != null)
+                {
+                    error = CheckMaterialOwnership(bodyFolder, renderer.OceanWaterMaterial);
+                }
+            }
             if (error != null)
                 return false;
 

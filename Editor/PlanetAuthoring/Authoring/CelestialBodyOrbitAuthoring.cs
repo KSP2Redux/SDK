@@ -192,7 +192,7 @@ namespace Ksp2UnityTools.Editor.PlanetAuthoring.Authoring
 
             // The galaxy must not keep an optional moon when its body JSON is filtered out.
             Mod mod = GalaxyEntry.FindMod(this);
-            var entry = BodyJsonExport.FindDefinition(body, mod);
+            var entry = BodyJsonExport.FindDefinition(body, mod, forOrbit: true);
             if (entry != null)
             {
                 string owner = mod != null ? mod.id : FeatureCatalog.REDUX_MOD_ID;
